@@ -562,3 +562,11 @@ completed a peer-requested DTLS rehandshake"); with the option, all three
 profiles pass the refused-renegotiation case, and `runtime/tests/full_native.py`
 passes (exit 0).
 
+
+## Typed receive EOF for unfinished input
+
+Upstream returns GST_RTSP_EEOF at both message boundary and inside a native message. The incremental runtime reader now returns GST_RTSP_RUNTIME_INCOMPLETE when build_next ends with EOF outside STATE_START. Boundary EOF is left to Boundless pending-response classification. Parsing, capture, allocation limits, completed messages and explicit cancellation retain their paths.
+
+The rule is that a reliable stream ending before required input completes reports a receive cut. The check point is gst_rtsp_connection_receive_step native builder end. Boundless converts its typed native evidence through network::failure and keeps existing answer and end selection. The regression is protocols::rtsp::tests::state_validation::state_validation_rtsp_truncated_response_after_dispatch. These tests are run with the Boundless integration change for #836.
+
+Upstream submission is deferred under the owner's no-GitHub-writes instruction for this batch.

@@ -91,6 +91,7 @@ guint32 gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn);
  * GST_RTSP_ENOMEM stays the answer for a message past those limits; upstream
  * answers GST_RTSP_ENOMEM for both. */
 #define GST_RTSP_RUNTIME_HOST_MEMORY (-1002)
+#define GST_RTSP_RUNTIME_INCOMPLETE (-1003)
 /* Runtime tests only: the allocator a runtime reader uses for a message body,
  * or NULL for g_try_malloc. */
 GST_RTSP_API

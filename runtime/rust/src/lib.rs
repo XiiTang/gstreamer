@@ -26,6 +26,8 @@ impl Error {
     /// host is out of memory (`GST_RTSP_RUNTIME_HOST_MEMORY`). A message past
     /// those limits stays `-4`.
     pub const HOST_MEMORY: Self = Self(-1002);
+    /// Reliable input ended inside the native reader's current message.
+    pub const INCOMPLETE: Self = Self(-1003);
     pub(crate) fn check(code: i32) -> Result<(), Self> {
         if code == 0 { Ok(()) } else { Err(Self(code)) }
     }
