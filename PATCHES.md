@@ -563,10 +563,26 @@ profiles pass the refused-renegotiation case, and `runtime/tests/full_native.py`
 passes (exit 0).
 
 
-## Typed receive EOF for unfinished input
+## Retired incomplete-RTSP-EOF marker
 
-Upstream returns GST_RTSP_EEOF at both message boundary and inside a native message. The incremental runtime reader now returns GST_RTSP_RUNTIME_INCOMPLETE when build_next ends with EOF outside STATE_START. Boundary EOF is left to Boundless pending-response classification. Parsing, capture, allocation limits, completed messages and explicit cancellation retain their paths.
+The batch-C GST_RTSP_RUNTIME_INCOMPLETE value and builder-state remapping are
+retired. The existing public rtsp::Client::receive_step returns the current
+attempt's exact Message.raw on a terminal error. Native starts a fresh capture
+for each attempt and returns limits/allocation errors separately. On EOF,
+non-CR/LF bytes prove a message began; CR/LF alone is the preamble build_next
+skips in STATE_START. Boundless rtsp::worker supplies that fact and its pending
+response fact to ReceiveFailure::at_native, which preserves a handed-over bridge
+failure first and otherwise calls network::failure for an unfinished receive.
+This uses the public capture, without a second RTSP decoder.
 
-The rule is that a reliable stream ending before required input completes reports a receive cut. The check point is gst_rtsp_connection_receive_step native builder end. Boundless converts its typed native evidence through network::failure and keeps existing answer and end selection. The regression is protocols::rtsp::tests::state_validation::state_validation_rtsp_truncated_response_after_dispatch. These tests are run with the Boundless integration change for #836.
+Upstream build_next returns GST_RTSP_EEOF at both boundary and partial-message
+EOF, and that behavior is restored. The incremental runtime keeps its public
+capture API, normal CR/LF boundary handling, parser errors, capture/body limits,
+completed messages and cancellation. Only Boundless chooses the failure code.
 
-Upstream submission is deferred under the owner's no-GitHub-writes instruction for this batch.
+The regressions are Boundless
+protocols::rtsp::tests::idle_eof_uses_public_message_bytes_without_a_native_marker,
+protocols::rtsp::tests::state_validation::state_validation_rtsp_truncated_response_after_dispatch
+and state_validation_rtsp_confirmed_response_survives_later_eof. Earlier native-
+marker evidence at b775eb54b64c1607f8135099800f5e82dce7ad62 passed on macOS arm64;
+the Boundless-only replacement is verified by the rebased integration run.

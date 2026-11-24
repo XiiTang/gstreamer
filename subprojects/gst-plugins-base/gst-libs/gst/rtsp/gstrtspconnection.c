@@ -3161,8 +3161,6 @@ gst_rtsp_connection_receive_step (GstRTSPConnection *conn, GstRTSPMessage *messa
   gboolean pending = result == GST_RTSP_EINTR && !g_cancellable_is_cancelled (cancellable);
   g_object_unref (cancellable);
   if (pending) return 1;
-  if (result == GST_RTSP_EEOF && conn->runtime_builder->state != STATE_START)
-    result = (GstRTSPResult) GST_RTSP_RUNTIME_INCOMPLETE;
   gst_rtsp_message_unset (message);
   *message = *conn->runtime_message;
   g_clear_pointer (&conn->runtime_message, g_free);
