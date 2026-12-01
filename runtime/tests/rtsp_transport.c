@@ -218,7 +218,8 @@ aggregate_capture_limit (void)
       GBytes *raw = gst_rtsp_connection_received_bytes (conn);
       if (result == GST_RTSP_OK) {
         g_assert_cmpuint (g_bytes_get_size (raw), ==, response->len);
-        g_assert_cmpmem (message.body, message.body_size, "body", 4);
+        /* The native parser owns a trailing NUL beyond Content-Length. */
+        g_assert_cmpmem (message.body, message.body_size, "body", sizeof ("body"));
       } else {
         g_assert_cmpuint (g_bytes_get_size (raw), <=, 65540);
       }
