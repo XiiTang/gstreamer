@@ -13,7 +13,10 @@ struct _GstRuntimeRtpSession
   GstElement *pipeline, *rtp, *source[3], *sink[3];
   GstRuntimeDiagnosticSink diagnostic_sink;
   GstRuntimeNotify wake;
-  GQueue errors;
+  GQuark first_error_domain;
+  gint first_error_code;
+  gsize pending_errors;
+  gboolean first_error_offered;
   guint callbacks;
   GObject *engine;
   GstElement *encoder, *decoder, *jitter, *rtx_send, *rtx_receive;
@@ -36,15 +39,16 @@ static void (*test_release_waiting) (void);
 static void (*test_stop_completed) (void);
 static void (*test_need_data) (GstAppSrc *source);
 #endif
-/* Every consumer holds stop_mutex and offers before releasing the message. */
+/* The collector offers the first fact once, under stop_mutex. */
 static void
-offer_error (GstRuntimeRtpSession *s, GstMessage *message)
+offer_first_error (GstRuntimeRtpSession *s)
 {
-  GError *error = NULL;
-  gst_message_parse_error (message, &error, NULL);
-  s->diagnostic_sink.offer (s->diagnostic_sink.data, g_quark_to_string (error->domain),
-                            error->code, error->message, strlen (error->message));
-  g_error_free (error);
+  if (s->first_error_domain && !s->first_error_offered)
+    {
+      s->first_error_offered = TRUE;
+      s->diagnostic_sink.offer (s->diagnostic_sink.data,
+          g_quark_to_string (s->first_error_domain), s->first_error_code, "", 0);
+    }
 }
 static GstCaps *
 pt_map (GstElement *element, guint pt, GstRuntimeRtpSession *s)
@@ -112,6 +116,16 @@ link_output (GstRuntimeRtpSession *s, int port, const gchar *name, gboolean requ
   return ok;
 }
 static GstBusSyncReply retain_error (GstBus *, GstMessage *, gpointer);
+static GstPadProbeReturn
+drop_twcc_advisory (GstPad *pad, GstPadProbeInfo *info, gpointer data)
+{
+  GstEvent *event = GST_PAD_PROBE_INFO_EVENT (info);
+  if (GST_EVENT_TYPE (event) == GST_EVENT_CUSTOM_DOWNSTREAM &&
+      gst_event_has_name (event, "RTPTWCCPackets"))
+    return GST_PAD_PROBE_DROP;
+  return GST_PAD_PROBE_OK;
+}
+
 static void stop_handler_released (gpointer);
 static GstFlowReturn new_sample (GstAppSink *sink, gpointer data)
 { gst_runtime_notify (&((GstRuntimeRtpSession *)data)->wake); return GST_FLOW_OK; }
@@ -161,7 +175,6 @@ new_session (const GstRuntimeRtpSettings *settings,
   GstRuntimeRtpSession *s = g_new0 (GstRuntimeRtpSession, 1);
   s->diagnostic_sink = *sink;
   s->wake = wake;
-  g_queue_init (&s->errors);
   g_mutex_init (&s->stop_mutex);
   g_cond_init (&s->stop_done);
   s->stop_outcome.state_change = GST_STATE_CHANGE_SUCCESS;
@@ -301,6 +314,10 @@ new_session (const GstRuntimeRtpSettings *settings,
       gst_app_src_set_callbacks (GST_APP_SRC (s->source[i]), &source_callbacks, s, callback_released);
       gst_app_sink_set_callbacks (GST_APP_SINK (s->sink[i]), &sink_callbacks, s, callback_released);
     }
+  GstPad *send_sink = gst_element_get_static_pad (s->sink[0], "sink");
+  gst_pad_add_probe (send_sink, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+                     drop_twcc_advisory, NULL, NULL);
+  gst_object_unref (send_sink);
   if (settings->negotiated_caps)
     gst_app_sink_set_caps (GST_APP_SINK (s->sink[0]), settings->negotiated_caps);
   if (s->encoded)
@@ -482,20 +499,22 @@ gst_runtime_rtp_session_pull (GstRuntimeRtpSession *s, int port, guint64 timeout
   GstSample *sample = gst_app_sink_try_pull_sample (GST_APP_SINK (s->sink[port]), timeout);
   if (!sample)
     {
-      GstMessage *error;
+      gboolean has_error;
       g_mutex_lock (&s->stop_mutex);
       if (g_atomic_int_get (&s->stopped))
         {
           g_mutex_unlock (&s->stop_mutex);
           return GST_FLOW_FLUSHING;
         }
-      error = g_queue_pop_head (&s->errors);
-      if (error)
-        offer_error (s, error);
-      g_mutex_unlock (&s->stop_mutex);
-      if (error)
+      has_error = s->pending_errors != 0 && !s->first_error_offered;
+      if (has_error)
         {
-          gst_message_unref (error);
+          offer_first_error (s);
+          s->pending_errors--;
+        }
+      g_mutex_unlock (&s->stop_mutex);
+      if (has_error)
+        {
           gst_runtime_rtp_session_stop (s);
           return GST_FLOW_CUSTOM_ERROR;
         }
@@ -683,15 +702,24 @@ retain_error (GstBus *bus, GstMessage *message, gpointer data)
     test_handler_entered (message);
 #endif
   g_mutex_lock (&s->stop_mutex);
+  if (!s->first_error_domain)
+    {
+      GError *error = NULL;
+      gst_message_parse_error (message, &error, NULL);
+      s->first_error_domain = error->domain;
+      s->first_error_code = error->code;
+      g_error_free (error);
+    }
   if (g_atomic_int_get (&s->stopped))
     {
-      s->stop_outcome.bus_errors++;
-      offer_error (s, message);
-      gst_message_unref (message);
+      if (s->stop_outcome.bus_errors < G_MAXSIZE)
+        s->stop_outcome.bus_errors++;
+      offer_first_error (s);
     }
-  else
-    g_queue_push_tail (&s->errors, message);
+  else if (s->pending_errors < G_MAXSIZE)
+    s->pending_errors++;
   g_mutex_unlock (&s->stop_mutex);
+  gst_message_unref (message);
   /* The predicate is committed before the wake; PASS would enqueue only
    * after this callback returned and could lose the only notification. */
   gst_runtime_notify (&s->wake);
@@ -722,13 +750,9 @@ gst_runtime_rtp_session_stop (GstRuntimeRtpSession *s)
       /* READY -> NULL otherwise discards the queued errors before the owner
        * can read them. The private pipeline is never restarted after stop. */
       gst_pipeline_set_auto_flush_bus (GST_PIPELINE (s->pipeline), FALSE);
-      GstMessage *message;
-      while ((message = g_queue_pop_head (&s->errors)))
-        {
-          s->stop_outcome.bus_errors++;
-          offer_error (s, message);
-          gst_message_unref (message);
-        }
+      offer_first_error (s);
+      s->stop_outcome.bus_errors = s->pending_errors;
+      s->pending_errors = 0;
     }
   g_mutex_unlock (&s->stop_mutex);
   gst_runtime_notify (&s->wake);

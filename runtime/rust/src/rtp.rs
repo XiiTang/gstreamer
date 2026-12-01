@@ -630,7 +630,7 @@ mod tests {
                 }
             );
             assert_eq!(outcome.bus_errors, 5);
-            assert_eq!(rec.count(), 5);
+            assert_eq!(rec.count(), 1);
             assert_eq!(rec.first(), Some(("gst-stream-error-quark".into(), 7)));
             cancellation.cancel();
             unsafe { test_rtp_stop_allow_free(raw) };

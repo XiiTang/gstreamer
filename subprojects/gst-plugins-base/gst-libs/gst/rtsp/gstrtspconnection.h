@@ -80,7 +80,7 @@ GST_RTSP_API
 GstRTSPResult gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
     GSocket *socket, guint body_limit, GstRTSPConnection **conn);
 GST_RTSP_API
-GBytes *gst_rtsp_connection_received_bytes (const GstRTSPConnection *conn);
+GBytes *gst_rtsp_connection_received_bytes (GstRTSPConnection *conn);
 GST_RTSP_API
 gsize gst_rtsp_connection_written_bytes (const GstRTSPConnection *conn);
 GST_RTSP_API
@@ -91,6 +91,9 @@ guint32 gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn);
  * GST_RTSP_ENOMEM stays the answer for a message past those limits; upstream
  * answers GST_RTSP_ENOMEM for both. */
 #define GST_RTSP_RUNTIME_HOST_MEMORY (-1002)
+#define GST_RTSP_RUNTIME_CAPTURE_LIMIT (-1003)
+#define GST_RTSP_RUNTIME_SESSION_LIMIT (-1004)
+#define GST_RTSP_RUNTIME_TRACK_LIMIT (-1005)
 /* Runtime tests only: the allocator a runtime reader uses for a message body,
  * or NULL for g_try_malloc. */
 GST_RTSP_API

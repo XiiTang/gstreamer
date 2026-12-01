@@ -81,7 +81,6 @@ test_rtp_stop_new (gboolean failure, guint queued, guint during, const GstRuntim
   GstRuntimeRtpSession *s = g_new0 (GstRuntimeRtpSession, 1);
   s->diagnostic_sink = *sink;
   s->wake = test_notify ();
-  g_queue_init (&s->errors);
   g_mutex_init (&s->stop_mutex);
   g_cond_init (&s->stop_done);
   for (guint i = 0; i < 3; i++)
@@ -175,7 +174,7 @@ static void delayed_poster_is_first (void)
   GstRuntimeRtpStopOutcome outcome;
   g_assert_cmpint (gst_runtime_rtp_session_close (s, &outcome), ==, 0);
   g_assert_cmpint (facts.first_code, ==, GST_STREAM_ERROR_DECODE);
-  g_assert_cmpuint (facts.count, ==, 2); g_assert_cmpuint (outcome.bus_errors, ==, 2);
+  g_assert_cmpuint (facts.count, ==, 1); g_assert_cmpuint (outcome.bus_errors, ==, 2);
   gst_runtime_rtp_session_free (s); g_free (facts.first_domain);
 }
 typedef struct {
@@ -293,7 +292,7 @@ main (int argc, char **argv)
         g_assert_cmpint (outcome.state_change, ==,
                         failure ? GST_STATE_CHANGE_FAILURE : GST_STATE_CHANGE_SUCCESS);
         g_assert_cmpuint (outcome.bus_errors, ==, 5);
-        g_assert_cmpuint (facts.count, ==, 5);
+        g_assert_cmpuint (facts.count, ==, 1);
         g_assert_cmpint (facts.first_code, ==, GST_STREAM_ERROR_DECODE);
         g_assert_cmpint (gst_runtime_rtp_session_close (s, &outcome), ==, GST_FLOW_ERROR);
         test_rtp_stop_allow_free (s);

@@ -90,7 +90,8 @@ request_mode (GstRuntimeRtsp *client, const char *method, const char *uri,
     {
       result = incremental ? gst_rtsp_runtime_client_request_begin (client->client, &message)
                            : gst_rtsp_runtime_client_request (client->client, &message, timeout);
-      if (result != GST_RTSP_EINVAL)
+      if (result != GST_RTSP_EINVAL && result != GST_RTSP_RUNTIME_SESSION_LIMIT
+          && result != GST_RTSP_RUNTIME_TRACK_LIMIT)
         {
           *sequence = gst_rtsp_runtime_client_cseq (client->client);
           *dispatch = gst_rtsp_runtime_client_dispatch (client->client);

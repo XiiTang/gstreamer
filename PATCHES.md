@@ -1,5 +1,53 @@
 # Boundless patches
 
+## Bound native media retention
+
+Stock GStreamer 1.28.7 uses feedback-time pruning for sent TWCC history and
+a 300 ms timestamp window for the statistics history. Either can retain
+unmatched or undrained data indefinitely. Bound those histories and the
+completed report FIFO. Keep the MTU-derived receive count. The private
+send appsink skips only the advisory TWCC event with a pad probe, leaving
+the native calculation and other consumers in place.
+
+Receiver reports are discarded when their reporter is removed from the
+session. Keep the latest 150 jitter CNAME entries. Pending NACKs refresh
+exact duplicates and refuse new entries above their 4,096 bound. Stock
+source timeout does not own the jitter mappings or clear the surviving
+receiver-report maps, and the native NACK ordering alone cannot find all
+equal sequences. Keep ordinary jitter loss and the existing packet wait.
+
+Replace retained RTCP feedback buffers with the most recent received PLI
+time for its source. Stock `g_queue_find_custom` interprets zero as a match
+but the old comparator returned true for PLI. Stock cleanup also only
+ages retained feedback on internal sources. Apply the same age cutoff to
+the actual target at PLI generation, preserving the pending request and
+continuing to process other feedback.
+
+At private codec materialization and parameter insertion, bound backing
+and send one typed native fact for a limit that actually fired. Stock codec
+fragment limits do not cap retained parameter arrays. The private RTP bus
+now keeps the first domain/code and a count. The stock bus still owns its
+usual sync contract. Private Stop retains its NULL assessment and fences
+in-flight callbacks independently of the counted errors. The existing
+`rtp_bus` and `rtp_stop` regressions check active pull, Stop and its first
+fact/count paths.
+
+## Bound and retire private RTSP negotiation
+
+Stock RTSP connection I/O supplies a body check and does not keep this
+runtime's Session/URI negotiation. At checked TEARDOWN or correlated 454
+retire the affected native keys immediately and return their live slots.
+Confirmed SETUP uses one connection-wide generation. Physical input failure
+leaves the last confirmed native state. The fork transport test exercises
+absence, the live sibling and no dispatch after invalidation. Pre-admission
+capacity preserves empty dispatch.
+
+Stock RTSP ENOMEM is a body-size result at the parser. The runtime's raw
+capture can also reach its distinct combined cap. Return its own private
+result and transfer the checked raw allocation out of the parser at the
+message boundary. `rtsp_transport` covers a large legal head, the combined
+capture refusal and the separate body and allocator facts.
+
 ## Functional RTP repair fixture startup (#403, #348)
 
 The runtime adds `gst_runtime_rtp_session_new_with_test_faststart` in the ordinary

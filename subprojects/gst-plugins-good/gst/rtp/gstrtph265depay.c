@@ -22,6 +22,7 @@
 #  include "config.h"
 #endif
 
+#include "gstrtpboundlesslimits.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -561,6 +562,11 @@ gst_rtp_h265_set_src_caps (GstRtpH265Depay * rtph265depay)
         "constructing codec_data: num_vps =%d num_sps=%d, num_pps=%d", num_vps,
         num_sps, num_pps);
 
+    if (len > GST_RTP_MATERIALIZATION_MAX) {
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph265depay));
+      gst_caps_unref (srccaps);
+      return FALSE;
+    }
     codec_data = gst_buffer_new_and_alloc (len);
     gst_buffer_map (codec_data, &map, GST_MAP_READWRITE);
     data = map.data;
@@ -774,6 +780,10 @@ gst_rtp_h265_set_src_caps (GstRtpH265Depay * rtph265depay)
       len += 4 + gst_buffer_get_size (g_ptr_array_index (rtph265depay->pps, i));
     }
 
+    if (len > GST_RTP_MATERIALIZATION_MAX) {
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph265depay));
+      return FALSE;
+    }
     codec_data = gst_buffer_new_and_alloc (len);
     gst_buffer_map (codec_data, &map, GST_MAP_WRITE);
     data = map.data;
@@ -821,6 +831,7 @@ gst_rtp_h265_add_vps_sps_pps (GstElement * rtph265, GPtrArray * vps_array,
   GstMapInfo map;
   guchar type;
   guint i;
+  GPtrArray *arrays[] = { vps_array, sps_array, pps_array };
 
   gst_buffer_map (nal, &map, GST_MAP_READ);
 
@@ -854,6 +865,8 @@ gst_rtp_h265_add_vps_sps_pps (GstElement * rtph265, GPtrArray * vps_array,
           goto drop;
         } else {
           gst_buffer_unmap (vps, &vpsmap);
+          if (!gst_rtp_parameter_fits (rtph265, arrays, 3, nal, vps))
+            goto drop;
           g_ptr_array_remove_index_fast (vps_array, i);
           g_ptr_array_add (vps_array, nal);
           GST_LOG_OBJECT (rtph265, "Modified VPS %u, replacing", vps_id);
@@ -863,6 +876,8 @@ gst_rtp_h265_add_vps_sps_pps (GstElement * rtph265, GPtrArray * vps_array,
       gst_buffer_unmap (vps, &vpsmap);
     }
     GST_LOG_OBJECT (rtph265, "Adding new VPS %u", vps_id);
+    if (!gst_rtp_parameter_fits (rtph265, arrays, 3, nal, NULL))
+      goto drop;
     g_ptr_array_add (vps_array, nal);
   } else if (type == GST_H265_SPS_NUT) {
     guint32 sps_id;
@@ -889,6 +904,8 @@ gst_rtp_h265_add_vps_sps_pps (GstElement * rtph265, GPtrArray * vps_array,
           goto drop;
         } else {
           gst_buffer_unmap (sps, &spsmap);
+          if (!gst_rtp_parameter_fits (rtph265, arrays, 3, nal, sps))
+            goto drop;
           g_ptr_array_remove_index_fast (sps_array, i);
           g_ptr_array_add (sps_array, nal);
           GST_LOG_OBJECT (rtph265, "Modified SPS %u, replacing", sps_id);
@@ -898,6 +915,8 @@ gst_rtp_h265_add_vps_sps_pps (GstElement * rtph265, GPtrArray * vps_array,
       gst_buffer_unmap (sps, &spsmap);
     }
     GST_LOG_OBJECT (rtph265, "Adding new SPS %u", sps_id);
+    if (!gst_rtp_parameter_fits (rtph265, arrays, 3, nal, NULL))
+      goto drop;
     g_ptr_array_add (sps_array, nal);
   } else if (type == GST_H265_PPS_NUT) {
     guint32 sps_id;
@@ -928,6 +947,8 @@ gst_rtp_h265_add_vps_sps_pps (GstElement * rtph265, GPtrArray * vps_array,
           goto drop;
         } else {
           gst_buffer_unmap (pps, &ppsmap);
+          if (!gst_rtp_parameter_fits (rtph265, arrays, 3, nal, pps))
+            goto drop;
           g_ptr_array_remove_index_fast (pps_array, i);
           g_ptr_array_add (pps_array, nal);
           GST_LOG_OBJECT (rtph265, "Modified PPS %u:%u, replacing",
@@ -938,6 +959,8 @@ gst_rtp_h265_add_vps_sps_pps (GstElement * rtph265, GPtrArray * vps_array,
       gst_buffer_unmap (pps, &ppsmap);
     }
     GST_LOG_OBJECT (rtph265, "Adding new PPS %u:%i", sps_id, pps_id);
+    if (!gst_rtp_parameter_fits (rtph265, arrays, 3, nal, NULL))
+      goto drop;
     g_ptr_array_add (pps_array, nal);
   } else {
     goto drop;
@@ -1005,6 +1028,10 @@ gst_rtp_h265_depay_setcaps (GstRTPBaseDepayload * depayload, GstCaps * caps)
     guint len, total;
     gint i;
 
+    if (strlen (ps) > GST_RTP_MATERIALIZATION_MAX) {
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph265depay));
+      return FALSE;
+    }
     params = g_strsplit (ps, ",", 0);
 
     /* count total number of bytes in base64. Also include the sync bytes in
@@ -1020,6 +1047,11 @@ gst_rtp_h265_depay_setcaps (GstRTPBaseDepayload * depayload, GstCaps * caps)
       len += sizeof (sync_bytes);
     }
     /* we seriously overshoot the length, but it's fine. */
+    if (len > GST_RTP_MATERIALIZATION_MAX) {
+      g_strfreev (params);
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph265depay));
+      return FALSE;
+    }
     codec_data = gst_buffer_new_and_alloc (len);
 
     gst_buffer_map (codec_data, &map, GST_MAP_WRITE);
@@ -1484,8 +1516,7 @@ gst_rtp_h265_depay_process (GstRTPBaseDepayload * depayload, GstRTPBuffer * rtp)
      * An outer appsrc limit cannot bound fragments retained by the depayloader. */
     if (gst_adapter_available (rtph265depay->adapter) + gst_adapter_available (rtph265depay->picture_adapter)
         + 2 * (gsize) gst_rtp_buffer_get_payload_len (rtp) + 1024 > 16 * 1024 * 1024) {
-      GST_ELEMENT_ERROR (rtph265depay, RESOURCE, NO_SPACE_LEFT,
-          ("RTP access unit exceeds native materialization capacity"), (NULL));
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph265depay));
       gst_adapter_clear (rtph265depay->adapter);
       gst_adapter_clear (rtph265depay->picture_adapter);
       return NULL;

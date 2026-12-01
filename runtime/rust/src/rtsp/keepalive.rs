@@ -336,6 +336,25 @@ impl State {
         }
         // Cancellation cannot retire admitted work before its response/deadline.
         self.schedules.retain(|_, value| !value.cancel.cancelled());
+        // A checked response can remove the Session while a due exchange is
+        // waiting behind the explicit control request. Take its notice before
+        // removing its schedule. Physical failure leaves session_info intact.
+        let retired = self
+            .schedules
+            .keys()
+            .find(|session| matches!(native.session_info(session), Ok(None)))
+            .cloned();
+        if let Some(session) = retired {
+            if self.selected.as_ref().is_some_and(|due| due.session == session) {
+                self.selected = None;
+            }
+            self.schedules.remove(&session).unwrap().cancel.cancel();
+            return Ok(Some(KeepaliveEvent {
+                session,
+                sequence: None,
+                kind: KeepaliveEventKind::SessionEnded,
+            }));
+        }
         if let Some(event) = self.check_selected(native) {
             return Ok(Some(event));
         }

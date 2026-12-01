@@ -194,7 +194,7 @@ struct _RTPSource {
 
   GList         *conflicting_addresses;
 
-  GQueue        *retained_feedback;
+  GstClockTime   latest_pli;
 
   gboolean     send_pli;
   gboolean     send_fir;
@@ -308,18 +308,9 @@ GList *         timeout_conflicting_addresses  (GList * conflicting_addresses,
 void            rtp_conflicting_address_free   (RTPConflictingAddress * addr);
 
 void            rtp_source_timeout             (RTPSource * src,
-                                                GstClockTime current_time,
-                                                GstClockTime running_time,
-                                                GstClockTime feedback_retention_window);
+                                                GstClockTime current_time);
 
-void            rtp_source_retain_rtcp_packet  (RTPSource * src,
-                                                GstRTCPPacket *pkt,
-                                                GstClockTime running_time);
-gboolean        rtp_source_has_retained        (RTPSource * src,
-                                                GCompareFunc func,
-                                                gconstpointer data);
-
-void            rtp_source_register_nack       (RTPSource * src,
+gboolean        rtp_source_register_nack       (RTPSource * src,
                                                 guint16 seqnum,
                                                 GstClockTime deadline);
 guint16 *       rtp_source_get_nacks           (RTPSource * src, guint *n_nacks);

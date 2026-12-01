@@ -302,8 +302,7 @@ rtp_source_reset (RTPSource * src)
   g_hash_table_remove_all (src->received_rr);
   g_mutex_unlock (&src->received_rr_lock);
 
-  g_queue_foreach (src->retained_feedback, (GFunc) gst_buffer_unref, NULL);
-  g_queue_clear (src->retained_feedback);
+  src->latest_pli = GST_CLOCK_TIME_NONE;
   src->last_rtptime = -1;
   src->last_rtime = -1;
 
@@ -349,7 +348,7 @@ rtp_source_init (RTPSource * src)
   src->packets = g_queue_new ();
   src->seqnum_offset = -1;
 
-  src->retained_feedback = g_queue_new ();
+  src->latest_pli = GST_CLOCK_TIME_NONE;
   src->nacks = g_array_new (FALSE, FALSE, sizeof (guint16));
   src->nack_deadlines = g_array_new (FALSE, FALSE, sizeof (GstClockTime));
 
@@ -394,8 +393,6 @@ rtp_source_finalize (GObject * object)
 
   g_list_free_full (src->conflicting_addresses,
       (GDestroyNotify) rtp_conflicting_address_free);
-  g_queue_foreach (src->retained_feedback, (GFunc) gst_buffer_unref, NULL);
-  g_queue_free (src->retained_feedback);
 
   g_array_free (src->nacks, TRUE);
   g_array_free (src->nack_deadlines, TRUE);
@@ -2162,80 +2159,10 @@ rtp_source_add_conflicting_address (RTPSource * src,
  * It also times out old retained feedback packets
  */
 void
-rtp_source_timeout (RTPSource * src, GstClockTime current_time,
-    GstClockTime running_time, GstClockTime feedback_retention_window)
+rtp_source_timeout (RTPSource * src, GstClockTime current_time)
 {
-  GstRTCPPacket *pkt;
-  GstClockTime max_pts_window;
-  guint pruned = 0;
-
   src->conflicting_addresses =
       timeout_conflicting_addresses (src->conflicting_addresses, current_time);
-
-  if (feedback_retention_window == GST_CLOCK_TIME_NONE ||
-      running_time < feedback_retention_window) {
-    return;
-  }
-
-  max_pts_window = running_time - feedback_retention_window;
-
-  /* Time out AVPF packets that are older than the desired length */
-  while ((pkt = g_queue_peek_head (src->retained_feedback)) &&
-      GST_BUFFER_PTS (pkt) < max_pts_window) {
-    gst_buffer_unref (g_queue_pop_head (src->retained_feedback));
-    pruned++;
-  }
-
-  GST_LOG_OBJECT (src,
-      "%u RTCP packets pruned with PTS less than %" GST_TIME_FORMAT
-      ", queue len: %u", pruned, GST_TIME_ARGS (max_pts_window),
-      g_queue_get_length (src->retained_feedback));
-}
-
-static gint
-compare_buffers (gconstpointer a, gconstpointer b, gpointer user_data)
-{
-  const GstBuffer *bufa = a;
-  const GstBuffer *bufb = b;
-
-  g_return_val_if_fail (GST_BUFFER_PTS (bufa) != GST_CLOCK_TIME_NONE, -1);
-  g_return_val_if_fail (GST_BUFFER_PTS (bufb) != GST_CLOCK_TIME_NONE, 1);
-
-  if (GST_BUFFER_PTS (bufa) < GST_BUFFER_PTS (bufb)) {
-    return -1;
-  } else if (GST_BUFFER_PTS (bufa) > GST_BUFFER_PTS (bufb)) {
-    return 1;
-  }
-
-  return 0;
-}
-
-void
-rtp_source_retain_rtcp_packet (RTPSource * src, GstRTCPPacket * packet,
-    GstClockTime running_time)
-{
-  GstBuffer *buffer;
-
-  g_return_if_fail (running_time != GST_CLOCK_TIME_NONE);
-
-  buffer = gst_buffer_copy_region (packet->rtcp->buffer, GST_BUFFER_COPY_MEMORY,
-      packet->offset, (gst_rtcp_packet_get_length (packet) + 1) * 4);
-
-  GST_BUFFER_PTS (buffer) = running_time;
-
-  g_queue_insert_sorted (src->retained_feedback, buffer, compare_buffers, NULL);
-
-  GST_LOG_OBJECT (src, "RTCP packet retained with PTS: %" GST_TIME_FORMAT,
-      GST_TIME_ARGS (running_time));
-}
-
-gboolean
-rtp_source_has_retained (RTPSource * src, GCompareFunc func, gconstpointer data)
-{
-  if (g_queue_find_custom (src->retained_feedback, data, func))
-    return TRUE;
-  else
-    return FALSE;
 }
 
 /**
@@ -2246,7 +2173,7 @@ rtp_source_has_retained (RTPSource * src, GCompareFunc func, gconstpointer data)
  *
  * Register that @seqnum has not been received from @src.
  */
-void
+gboolean
 rtp_source_register_nack (RTPSource * src, guint16 seqnum,
     GstClockTime deadline)
 {
@@ -2256,7 +2183,15 @@ rtp_source_register_nack (RTPSource * src, guint16 seqnum,
   guint16 tseq;
 
   len = src->nacks->len;
-  for (i = len - 1; i >= 0; i--) {
+  for (guint index = 0; index < len; index++) {
+    if (g_array_index (src->nacks, guint16, index) == seqnum) {
+      g_array_index (src->nack_deadlines, GstClockTime, index) = deadline;
+      return TRUE;
+    }
+  }
+  if (len >= 4096)
+    return FALSE;
+  for (i = (gint) len - 1; i >= 0; i--) {
     tseq = g_array_index (src->nacks, guint16, i);
     diff = gst_rtp_buffer_compare_seqnum (tseq, seqnum);
 
@@ -2266,11 +2201,7 @@ rtp_source_register_nack (RTPSource * src, guint16 seqnum,
       break;
   }
 
-  if (diff == 0) {
-    GST_DEBUG ("update NACK #%u deadline to %" GST_TIME_FORMAT, seqnum,
-        GST_TIME_ARGS (deadline));
-    g_array_index (src->nack_deadlines, GstClockTime, i) = deadline;
-  } else if (i == len - 1) {
+  if (i == (gint) len - 1) {
     GST_DEBUG ("append NACK #%u with deadline %" GST_TIME_FORMAT, seqnum,
         GST_TIME_ARGS (deadline));
     g_array_append_val (src->nacks, seqnum);
@@ -2283,6 +2214,7 @@ rtp_source_register_nack (RTPSource * src, guint16 seqnum,
   }
 
   src->send_nack = TRUE;
+  return TRUE;
 }
 
 /**

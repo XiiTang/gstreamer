@@ -501,6 +501,12 @@ insert_cname_ssrc_mapping (GstRtpJitterBuffer * jbuf, const gchar * cname,
     }
   }
 
+  if (g_list_length (jbuf->priv->cname_ssrc_mappings) >= 150) {
+    GList *oldest = g_list_last (jbuf->priv->cname_ssrc_mappings);
+    cname_ssrc_mapping_free (oldest->data);
+    jbuf->priv->cname_ssrc_mappings =
+        g_list_delete_link (jbuf->priv->cname_ssrc_mappings, oldest);
+  }
   map = g_new0 (CNameSSRCMapping, 1);
   map->cname = g_strdup (cname);
   map->ssrc = ssrc;

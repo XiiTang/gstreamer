@@ -175,6 +175,39 @@ limits_and_memory (void)
     }
 }
 static void
+aggregate_capture_limit (void)
+{
+  for (guint small = 0; small <= 1; small++)
+    {
+      int peer;
+      GstRTSPConnection *conn = connection (&peer, small ? 4 : 1024 * 1024);
+      GstRTSPMessage message = { 0 };
+      GString *response = g_string_new ("RTSP/1.0 200 OK\r\nCSeq: 0\r\n");
+      gchar *padding = g_strnfill (4000, 'p');
+      for (guint i = 0; i < 20; i++)
+        g_string_append_printf (response, "X-Pad: %s\r\n", padding);
+      g_string_append (response, "Content-Length: 4\r\n\r\nbody");
+      g_assert_cmpint (write (peer, response->str, response->len), ==, response->len);
+      g_assert_cmpint (gst_rtsp_connection_receive_usec (conn, &message, 1000000), ==,
+          small ? GST_RTSP_RUNTIME_CAPTURE_LIMIT : GST_RTSP_OK);
+      GBytes *raw = gst_rtsp_connection_received_bytes (conn);
+      if (!small)
+        g_assert_cmpuint (g_bytes_get_size (raw), ==, response->len);
+      else
+        g_assert_cmpuint (g_bytes_get_size (raw), <=, 65540);
+      g_bytes_unref (raw);
+      raw = gst_rtsp_connection_received_bytes (conn);
+      g_assert_cmpuint (g_bytes_get_size (raw), ==, 0);
+      g_bytes_unref (raw);
+      gst_rtsp_message_unset (&message);
+      gst_rtsp_connection_free (conn);
+      close (peer);
+      g_string_free (response, TRUE);
+      g_free (padding);
+    }
+}
+
+static void
 operation (GstRTSPRuntimeClient *client, int peer, GstRTSPVersion version, GstRTSPMethod method,
            const char *uri, const char *session, guint sequence, guint code, const char *headers)
 {
@@ -301,7 +334,8 @@ explicit_state (GstRTSPVersion version)
   state_is (client, one, GST_RTSP_RUNTIME_PLAYING);
   state_is (client, two, GST_RTSP_RUNTIME_PLAYING);
   operation (client, pair[1], version, GST_RTSP_TEARDOWN, one, session, seq++, 200, NULL);
-  state_is (client, one, GST_RTSP_RUNTIME_CLOSED);
+  GstRTSPRuntimeState absent;
+  g_assert_false (gst_rtsp_runtime_client_track_state (client, session, one, &absent));
   state_is (client, two, GST_RTSP_RUNTIME_PLAYING);
   GstRTSPMessage request = { 0 }, reply = { 0 };
   gst_rtsp_message_init_request (&request, GST_RTSP_PLAY, one);
@@ -325,7 +359,7 @@ explicit_state (GstRTSPVersion version)
   gst_rtsp_runtime_client_invalidate (client);
   /* The PAUSE drew no response it could take: two stays as PLAY left it. */
   state_is (client, two, GST_RTSP_RUNTIME_PLAYING);
-  state_is (client, one, GST_RTSP_RUNTIME_CLOSED);
+  g_assert_false (gst_rtsp_runtime_client_track_state (client, session, one, &absent));
   g_assert_false (gst_rtsp_runtime_client_session_active (client, session));
   const guint8 data[] = { 0 };
   g_assert_cmpint (gst_rtsp_runtime_client_send_data_begin (client, 2, data, sizeof (data)), ==,
@@ -515,6 +549,7 @@ main (int argc, char **argv)
   truncated_cancel ();
   malformed ();
   limits_and_memory ();
+  aggregate_capture_limit ();
   explicit_state (GST_RTSP_VERSION_1_0);
   explicit_state (GST_RTSP_VERSION_2_0);
   const gchar *invalid[] = {

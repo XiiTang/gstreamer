@@ -21,6 +21,7 @@
 #  include "config.h"
 #endif
 
+#include "gstrtpboundlesslimits.h"
 #include <gst/rtp/gstrtpbuffer.h>
 #include <gst/video/video.h>
 
@@ -450,8 +451,7 @@ gst_rtp_jpeg_depay_process (GstRTPBaseDepayload * depayload, GstRTPBuffer * rtp)
    * An outer appsrc limit cannot bound fragments retained by the depayloader. */
   if (gst_adapter_available (rtpjpegdepay->adapter)
       + 2 * (gsize) gst_rtp_buffer_get_payload_len (rtp) + 1024 > 16 * 1024 * 1024) {
-    GST_ELEMENT_ERROR (rtpjpegdepay, RESOURCE, NO_SPACE_LEFT,
-        ("RTP access unit exceeds native materialization capacity"), (NULL));
+    gst_rtp_materialization_limit (GST_ELEMENT (rtpjpegdepay));
     gst_adapter_clear (rtpjpegdepay->adapter);
     return NULL;
   }

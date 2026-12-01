@@ -30,6 +30,8 @@ struct _GstRTSPRuntimeClient
   GstRTSPVersion version;
   gchar *root;
   GHashTable *sessions;
+  guint live_tracks;
+  guint64 track_generation;
   gboolean pending, unknown, writing_request;
   /* The final response to the request in flight changes no state until its
    * owner takes it; one is held, read but not yet taken. */
@@ -73,24 +75,41 @@ transition (GstRTSPRuntimeClient *client, RuntimeSession *session, GstRTSPRuntim
       gpointer key, value;
       g_hash_table_iter_init (&iter, session->tracks);
       while (g_hash_table_iter_next (&iter, &key, &value))
-        if (((RuntimeTrack *)value)->state != GST_RTSP_RUNTIME_CLOSED)
-          ((RuntimeTrack *)value)->state = state;
+        ((RuntimeTrack *)value)->state = state;
     }
   else if (g_hash_table_contains (session->tracks, client->uri))
     {
       ((RuntimeTrack *)g_hash_table_lookup (session->tracks, client->uri))->state = state;
     }
 }
-static gboolean
-session_live (RuntimeSession *session)
+static GstRTSPResult
+setup_capacity (GstRTSPRuntimeClient *client, RuntimeSession *session, const gchar *uri)
 {
-  GHashTableIter iter;
-  gpointer value;
-  g_hash_table_iter_init (&iter, session->tracks);
-  while (g_hash_table_iter_next (&iter, NULL, &value))
-    if (((RuntimeTrack *)value)->state != GST_RTSP_RUNTIME_CLOSED)
-      return TRUE;
-  return FALSE;
+  if (!session && g_hash_table_size (client->sessions) >= 64)
+    return (GstRTSPResult) GST_RTSP_RUNTIME_SESSION_LIMIT;
+  if ((!session || !g_hash_table_contains (session->tracks, uri))
+      && client->live_tracks >= 256)
+    return (GstRTSPResult) GST_RTSP_RUNTIME_TRACK_LIMIT;
+  return GST_RTSP_OK;
+}
+
+static RuntimeSession *
+retire (GstRTSPRuntimeClient *client, RuntimeSession *session, gboolean whole)
+{
+  if (!session)
+    return NULL;
+  if (whole || !strcmp (client->uri, session->aggregate))
+    {
+      client->live_tracks -= g_hash_table_size (session->tracks);
+      g_hash_table_remove (client->sessions, client->session);
+      return NULL;
+    }
+  if (g_hash_table_remove (session->tracks, client->uri))
+    client->live_tracks--;
+  if (g_hash_table_size (session->tracks))
+    return session;
+  g_hash_table_remove (client->sessions, client->session);
+  return NULL;
 }
 /* The control connection is unusable. A track keeps the state its last
  * response confirmed: an RTSP session is not bound to its connection
@@ -250,13 +269,13 @@ request_mode (GstRTSPRuntimeClient *client, GstRTSPMessage *request, gint64 time
           return GST_RTSP_EINVAL;
         }
     }
-  if (session && method != GST_RTSP_SETUP)
+  if (method == GST_RTSP_SETUP)
     {
-      RuntimeTrack *track = g_hash_table_lookup (session->tracks, request->type_data.request.uri);
-      if (track && track->state == GST_RTSP_RUNTIME_CLOSED)
+      GstRTSPResult capacity = setup_capacity (client, session, request->type_data.request.uri);
+      if (capacity != GST_RTSP_OK)
         {
           g_free (id);
-          return GST_RTSP_EINVAL;
+          return capacity;
         }
     }
   guint32 sequence = gst_rtsp_connection_next_cseq (client->connection);
@@ -343,7 +362,7 @@ gst_rtsp_runtime_client_send_data_begin (GstRTSPRuntimeClient *client, guint8 ch
         {
           RuntimeTrack *track = track_value;
           GstRTSPRange range = track->transport->interleaved;
-          if (track->state != GST_RTSP_RUNTIME_CLOSED && range.min >= 0 && channel >= range.min
+          if (range.min >= 0 && channel >= range.min
               && channel <= (range.max < 0 ? range.min : range.max))
             found = TRUE;
         }
@@ -457,8 +476,7 @@ take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
                   while (g_hash_table_iter_next (&tracks, &track_key, &track_value))
                     {
                       RuntimeTrack *other = track_value;
-                      if (other->state == GST_RTSP_RUNTIME_CLOSED
-                          || (!strcmp (session_key, id) && !strcmp (track_key, client->uri)))
+                      if (!strcmp (session_key, id) && !strcmp (track_key, client->uri))
                         continue;
                       GstRTSPRange occupied = other->transport->interleaved;
                       gint last = transport->interleaved.max < 0 ? transport->interleaved.min
@@ -475,6 +493,15 @@ take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
                 }
             }
           session = lookup (client, id);
+          GstRTSPResult capacity = setup_capacity (client, session, client->uri);
+          if (capacity != GST_RTSP_OK || client->track_generation == G_MAXUINT64)
+            {
+              gst_rtsp_transport_free (transport);
+              g_free (id);
+              client->dispatch = GST_RTSP_RUNTIME_RESPONSE_RECEIVED;
+              pending_clear (client);
+              return unknown (client, capacity != GST_RTSP_OK ? capacity : GST_RTSP_EPARSE);
+            }
           if (!session)
             {
               session = g_new0 (RuntimeSession, 1);
@@ -483,36 +510,20 @@ take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
               session->tracks = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, track_free);
               g_hash_table_insert (client->sessions, g_strdup (id), session);
             }
-          if (!session_live (session) && g_hash_table_size (session->tracks))
-            {
-              g_free (session->generation);
-              session->generation = g_uuid_string_random ();
-              g_free (session->aggregate);
-              session->aggregate = g_strdup (client->root);
-            }
           session->timeout_seconds = timeout_seconds;
           session->timeout_explicit = timeout_explicit;
           RuntimeTrack *track = g_hash_table_lookup (session->tracks, client->uri);
-          if (track && track->generation == G_MAXUINT64)
-            {
-              gst_rtsp_transport_free (transport);
-              g_free (id);
-              return unknown (client, GST_RTSP_EPARSE);
-            }
           if (!track)
             {
               track = g_new0 (RuntimeTrack, 1);
               track->state = GST_RTSP_RUNTIME_READY;
               g_hash_table_insert (session->tracks, g_strdup (client->uri), track);
+              client->live_tracks++;
             }
           else
-            {
-              if (track->state == GST_RTSP_RUNTIME_CLOSED)
-                track->state = GST_RTSP_RUNTIME_READY;
-              gst_rtsp_transport_free (track->transport);
-            }
+            gst_rtsp_transport_free (track->transport);
           track->transport = transport;
-          track->generation++;
+          track->generation = ++client->track_generation;
         }
       else if (client->method == GST_RTSP_PLAY)
         transition (client, session, GST_RTSP_RUNTIME_PLAYING);
@@ -521,7 +532,7 @@ take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
       else if (client->method == GST_RTSP_PAUSE)
         transition (client, session, GST_RTSP_RUNTIME_READY);
       else if (client->method == GST_RTSP_TEARDOWN)
-        transition (client, session, GST_RTSP_RUNTIME_CLOSED);
+        session = retire (client, session, FALSE);
       if (session)
         {
           if (timeout_explicit)
@@ -533,14 +544,8 @@ take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
         }
       g_free (id);
     }
-  else if (code == 454 && session)
-    {
-      GHashTableIter iter;
-      gpointer key, value;
-      g_hash_table_iter_init (&iter, session->tracks);
-      while (g_hash_table_iter_next (&iter, &key, &value))
-        ((RuntimeTrack *)value)->state = GST_RTSP_RUNTIME_CLOSED;
-    }
+  else if (code == 454)
+    retire (client, session, TRUE);
   client->dispatch = GST_RTSP_RUNTIME_RESPONSE_RECEIVED;
   pending_clear (client);
   return GST_RTSP_OK;
@@ -677,7 +682,7 @@ gboolean
 gst_rtsp_runtime_client_session_active (GstRTSPRuntimeClient *client, const gchar *id)
 {
   RuntimeSession *session = client && !client->unknown ? lookup (client, id) : NULL;
-  return session && session_live (session);
+  return session != NULL;
 }
 
 gboolean
@@ -685,7 +690,7 @@ gst_rtsp_runtime_client_session_binding (GstRTSPRuntimeClient *client, const gch
                                          const gchar **aggregate, const gchar **generation)
 {
   RuntimeSession *session = lookup (client, id);
-  if (!session || !session_live (session))
+  if (!session)
     return FALSE;
   *aggregate = session->aggregate;
   *generation = session->generation;
@@ -696,7 +701,7 @@ gst_rtsp_runtime_client_bind_aggregate (GstRTSPRuntimeClient *client, const gcha
                                        const gchar *uri, const gchar *generation)
 {
   RuntimeSession *session = lookup (client, id);
-  if (client->unknown || client->pending || !session || !session_live (session)
+  if (client->unknown || client->pending || !session
       || !valid_uri (uri) || !generation || strcmp (generation, session->generation))
     return GST_RTSP_EINVAL;
   g_free (session->aggregate);

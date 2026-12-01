@@ -267,6 +267,8 @@ _set_twcc_seqnum_data (RTPTWCCManager * twcc, RTPPacketInfo * pinfo,
 
       GST_WRITE_UINT16_BE (data, seqnum);
       sent_packet_init (&packet, seqnum, pinfo, &rtp);
+      if (twcc->sent_packets->len == 8192)
+        g_array_remove_index (twcc->sent_packets, 0);
       g_array_append_val (twcc->sent_packets, packet);
 
       GST_LOG ("Send: twcc-seqnum: %u, pt: %u, marker: %d, len: %u, ts: %"
@@ -734,6 +736,8 @@ rtp_twcc_manager_create_feedback (RTPTWCCManager * twcc)
 
   gst_rtcp_buffer_unmap (&rtcp);
 
+  if (g_queue_get_length (twcc->rtcp_buffers) == 32)
+    gst_buffer_unref (g_queue_pop_head (twcc->rtcp_buffers));
   g_queue_push_tail (twcc->rtcp_buffers, buf);
 }
 

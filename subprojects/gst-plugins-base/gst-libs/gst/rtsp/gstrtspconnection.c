@@ -499,10 +499,12 @@ gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
 }
 
 GBytes *
-gst_rtsp_connection_received_bytes (const GstRTSPConnection *conn)
+gst_rtsp_connection_received_bytes (GstRTSPConnection *conn)
 {
   g_return_val_if_fail (conn && conn->runtime_io, NULL);
-  return g_bytes_new (conn->received_bytes->data, conn->received_bytes->len);
+  GByteArray *bytes = conn->received_bytes;
+  conn->received_bytes = g_byte_array_new ();
+  return g_byte_array_free_to_bytes (bytes);
 }
 
 gsize
@@ -1770,7 +1772,7 @@ read_bytes (GstRTSPConnection * conn, guint8 * buffer, guint * idx, guint size,
 
     if (conn->capturing) {
       if ((guint) r > conn->capture_limit - conn->received_bytes->len)
-        return GST_RTSP_ENOMEM;
+        return (GstRTSPResult) GST_RTSP_RUNTIME_CAPTURE_LIMIT;
       g_byte_array_append (conn->received_bytes, &buffer[*idx], r);
     }
     left -= r;
