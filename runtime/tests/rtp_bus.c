@@ -1,4 +1,6 @@
 /* Real RTCP SDES must not accumulate bus messages or retain a closed pipeline. */
+/* The fixture does not call the wrapper for hidden RTP session symbols. */
+#define gst_runtime_rtp_session_feedback rtp_bus_unused_feedback
 #include "../gstruntimertpsession.c"
 #include "test_notify.h"
 #include "test_sink.h"

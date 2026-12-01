@@ -1,5 +1,7 @@
 /* Real appsrc/appsink readiness, retained errors and callback lifetime. */
 #define GST_RUNTIME_RTP_TEST_HOOKS
+/* The fixture does not call the wrapper for hidden RTP session symbols. */
+#define gst_runtime_rtp_session_feedback rtp_wake_unused_feedback
 #include "../gstruntimertpsession.c"
 #include "test_sink.h"
 typedef struct {
