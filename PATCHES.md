@@ -48,6 +48,15 @@ result and transfer the checked raw allocation out of the parser at the
 message boundary. `rtsp_transport` covers a large legal head, the combined
 capture refusal and the separate body and allocator facts.
 
+macOS arm64 passed the native C suite and 42 Rust wrapper cases, including
+the Stop fixture, against runtime artifact revision
+`6b833b60b46e1dd777c047cf7883e26b97bedf75`. Fixture revision
+`a8199d40ff4a58fb2c7df46338ef577f01336826` adds no runtime changes.
+The cases cover full-queue jitter loss and resume, PLI suppression on the
+wire across unrelated feedback, bounded TWCC histories and report drains,
+RTSP 1.0 and 2.0 capture and negotiation, native codec-limit facts, the
+first bus fact and Stop count, and all three DTLS-SRTP profiles.
+
 ## Functional RTP repair fixture startup (#403, #348)
 
 The runtime adds `gst_runtime_rtp_session_new_with_test_faststart` in the ordinary
