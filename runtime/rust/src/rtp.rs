@@ -277,7 +277,7 @@ unsafe extern "C" {
     fn gst_runtime_rtp_session_close(session: *mut c_void, outcome: *mut RawStopOutcome) -> i32;
     fn gst_runtime_rtp_session_free(session: *mut c_void);
 }
-/// Called under the native stop lock before each bus error is released.
+/// The first native bus fact, offered once under the native stop lock.
 /// Must not block on anything that waits for the session.
 pub trait DiagnosticSink: Send + Sync + 'static {
     fn offer(&self, fact: crate::Fact, message: &[u8]);

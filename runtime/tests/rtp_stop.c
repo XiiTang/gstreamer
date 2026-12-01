@@ -6,6 +6,8 @@
 #define GST_API __attribute__((visibility("hidden")))
 #endif
 #define GST_RUNTIME_RTP_TEST_HOOKS
+/* The linked artifact owns the private RTPSession feedback entry points. */
+#define gst_runtime_rtp_session_feedback stop_unused_feedback
 #include "../gstruntimertpsession.c"
 #include "test_sink.h"
 #include <gmodule.h>

@@ -9,9 +9,10 @@ DTLS caller/timeout threads and RTP streaming, message-posting and stop threads.
 Read predicates before waiting, using a retained/coalescing permit supplied by
 the caller. Native DTLS/RTCP clocks continue scheduling their own output.
 Appsrc need-data (min-percent=100) announces capacity changes; appsink sample/EOS
-announces output. Bus errors are retained before notifying and offered once to
-the existing diagnostic owner. The lifetime bus handler releases every unused
-non-error message instead of queueing it without a consumer, including RTCP
+announces output. The bus handler latches the first error domain and code,
+counts later errors and releases the messages before notifying. It offers the
+first fact once to the existing diagnostic owner. The handler also releases
+non-error messages, including RTCP
 SDES updates and NULL-state messages. This keeps retention bounded while
 connected and breaks message/source/pipeline/bus cycles on free. Unlike
 upstream's normal NULL bus flush, our handler must consume shutdown messages
@@ -271,9 +272,10 @@ section 1.1), a client's state changes only on a reply (Appendix A), and
 connection's end is its own fact, which the Runtime reports as how the
 connection ended.
 
-The client now only marks itself unusable: each track keeps the state its last
-response confirmed, and `GST_RTSP_RUNTIME_UNKNOWN` and Rust's
-`TrackState::Unknown` are gone. Interleaved data and session activity read the
+The client marks itself unusable and keeps the last confirmed state of its
+live negotiation keys. A confirmed TEARDOWN or correlated 454 removes the
+affected keys while control is live, so querying a retired track returns
+absence. A physical connection failure gives no evidence to remove a key. Interleaved data and session activity read the
 client's own flag instead of a track state, so an ended connection still takes
 no data, reports no active session and begins no request.
 
@@ -315,14 +317,14 @@ with `Some(Playing)` and `Some(Ready)`.
 reads the first stop's exact `StateChangeReturn` plus its bus-error count. `Cancellation::cancel(&self)` remains void and cloneable;
 whichever handle initiates stop publishes the result for that owner. Drop
 still cancels. Close waits for an in-progress stop before taking its result.
-The native pipeline disables NULL's bus auto-flush; its lifetime synchronous
-bus handler retains errors before readiness and during the state transition, and queued
-errors are drained before publishing. Non-error messages are released in that
-handler through NULL rather than left in an unconsumed bus queue. A concurrent read cannot consume bus
-errors after stop has claimed them. Each consumed bus error is offered once before release, under the stop lock,
-through the required borrowed `GstRuntimeDiagnosticSink`. The constructor copies
-its sink before any failing allocation path, so construction cleanup offers its
-errors before returning NULL. The Rust Session keeps the sink alive through
+The native pipeline disables NULL's bus auto-flush. Its lifetime synchronous
+bus handler latches the first error fact and counts errors during active use
+and the state transition. It releases messages at entry, including during
+NULL. A concurrent read cannot consume errors after Stop has claimed them.
+The active pull or Stop that claims the latch offers the first fact once
+through the borrowed `GstRuntimeDiagnosticSink` under the stop lock. The
+constructor copies its sink before any failing allocation path, so construction
+cleanup offers its first fact before returning NULL. The Rust Session keeps the sink alive through
 native free, including cancellation clones; a NULL construction return fences
 all offers before dropping it. A sink must not re-enter the session or wait on
 anything that waits for it. Active reads return `Error::BUS` (-100); counts never
