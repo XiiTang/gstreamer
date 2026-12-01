@@ -164,8 +164,8 @@ incomplete_access_unit_bound (void)
             g_usleep (100);
         }
       g_assert_cmpint (result, ==, GST_FLOW_CUSTOM_ERROR);
-      g_assert_cmpstr (session_facts.first_domain, ==, "gst-resource-error-quark");
-      g_assert_cmpint (session_facts.first_code, ==, GST_RESOURCE_ERROR_NO_SPACE_LEFT);
+      g_assert_cmpstr (session_facts.first_domain, ==, "gst-runtime-rtp-limit");
+      g_assert_cmpint (session_facts.first_code, ==, 1);
       g_assert_cmpuint (count, <, 400);
       gst_runtime_rtp_session_free (session);
   g_free (session_facts.first_domain);
