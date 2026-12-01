@@ -163,12 +163,12 @@ fn fresh_keepalive_checks_admission_without_callback_authentication() {
         thread::yield_now();
     };
     assert_eq!(refused.sequence, None);
-    assert_eq!(
+    assert!(matches!(
         refused.kind,
         KeepaliveEventKind::Rejected {
             error: Error::HOST_MEMORY
         }
-    );
+    ));
     native
         .request("OPTIONS", URI, &[], &[], Duration::from_secs(1))
         .0
