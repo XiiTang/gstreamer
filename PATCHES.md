@@ -55,6 +55,9 @@ pending writer, Digest retry and response paths continue under the original
 admission. The `fresh_keepalive_checks_admission_without_callback_authentication`
 socket test checks rejection and the next ordinary request's CSeq.
 
+At `2d786821cb6`, the macOS pool run passed the full private C suite,
+the focused RTP Stop regression and all 43 Rust wrapper cases.
+
 Stock RTSP ENOMEM is a body-size result at the parser. The runtime's raw
 capture can also reach its distinct combined cap. Return its own private
 result and transfer the checked raw allocation out of the parser at the
