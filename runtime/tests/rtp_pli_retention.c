@@ -13,19 +13,19 @@ typedef struct
   GMutex mutex;
   GCond changed;
   guint count;
+  GstPadChainFunction forward;
 } Receipt;
 
-static void
-received (GObject *engine, guint type, guint fmt, guint sender, guint media,
-          GstBuffer *fci, gpointer data)
+static GstFlowReturn
+received (GstPad *pad, GstObject *owner, GstBuffer *buffer)
 {
-  Receipt *receipt = data;
-  g_assert_cmpuint (sender, ==, 8);
-  g_assert_cmpuint (media, ==, 8);
+  Receipt *receipt = g_object_get_data (G_OBJECT (pad), "feedback-receipt");
+  GstFlowReturn result = receipt->forward (pad, owner, buffer);
   g_mutex_lock (&receipt->mutex);
   receipt->count++;
   g_cond_signal (&receipt->changed);
   g_mutex_unlock (&receipt->mutex);
+  return result;
 }
 
 static gboolean
@@ -72,7 +72,13 @@ check_retention (gboolean pli, guint other)
                                                               test_notify ());
   Receipt receipt = {0};
   g_assert_nonnull (session);
-  g_signal_connect (session->engine, "on-feedback-rtcp", G_CALLBACK (received), &receipt);
+  GstPad *input = gst_element_get_static_pad (session->rtp, "recv_rtcp_sink");
+  g_assert_nonnull (input);
+  receipt.forward = GST_PAD_CHAINFUNC (input);
+  g_assert_nonnull (receipt.forward);
+  g_object_set_data (G_OBJECT (input), "feedback-receipt", &receipt);
+  gst_pad_set_chain_function (input, received);
+  gst_object_unref (input);
   const guint8 rtp[] = { 128, 96, 0, 1, 0, 0, 0, 1, 0, 0, 0, 8, 1 };
   g_assert_cmpint (gst_runtime_rtp_session_write (session, 1, rtp, sizeof (rtp)), ==, 0);
   guint8 bytes[65536];
