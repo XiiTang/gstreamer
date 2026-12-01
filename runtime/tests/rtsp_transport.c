@@ -177,24 +177,51 @@ limits_and_memory (void)
 static void
 aggregate_capture_limit (void)
 {
-  for (guint small = 0; small <= 1; small++)
+  const struct {
+    guint body_limit;
+    guint total;
+    int result;
+  } cases[] = {
+    { 1024 * 1024, 80000, GST_RTSP_OK },
+    { 4, 65540, GST_RTSP_OK },
+    { 4, 65541, GST_RTSP_RUNTIME_CAPTURE_LIMIT },
+  };
+  const char *tail = "Content-Length: 4\r\n\r\nbody";
+  const char *field = "X-Pad: ";
+  enum { fields = 20 };
+  for (guint test = 0; test < G_N_ELEMENTS (cases); test++)
     {
       int peer;
-      GstRTSPConnection *conn = connection (&peer, small ? 4 : 1024 * 1024);
+      GstRTSPConnection *conn = connection (&peer, cases[test].body_limit);
       GstRTSPMessage message = { 0 };
       GString *response = g_string_new ("RTSP/1.0 200 OK\r\nCSeq: 0\r\n");
-      gchar *padding = g_strnfill (4000, 'p');
-      for (guint i = 0; i < 20; i++)
-        g_string_append_printf (response, "X-Pad: %s\r\n", padding);
-      g_string_append (response, "Content-Length: 4\r\n\r\nbody");
-      g_assert_cmpint (write (peer, response->str, response->len), ==, response->len);
-      g_assert_cmpint (gst_rtsp_connection_receive_usec (conn, &message, 1000000), ==,
-          small ? GST_RTSP_RUNTIME_CAPTURE_LIMIT : GST_RTSP_OK);
+      guint padding = cases[test].total - response->len - strlen (tail)
+          - fields * (strlen (field) + 2);
+      for (guint i = 0; i < fields; i++) {
+        guint length = padding / fields + (i < padding % fields);
+        gchar *line = g_strnfill (length, 'p');
+        g_string_append_printf (response, "%s%s\r\n", field, line);
+        g_free (line);
+      }
+      g_string_append (response, tail);
+      g_assert_cmpuint (response->len, ==, cases[test].total);
+      /* A platform's socketpair send buffer can be smaller than the head.
+       * Feed the incremental reader while the peer supplies it. */
+      int result = 1;
+      for (gsize cursor = 0; result == 1 && cursor < response->len;) {
+        gsize count = MIN ((gsize)1024, response->len - cursor);
+        g_assert_cmpint (write (peer, response->str + cursor, count), ==, count);
+        cursor += count;
+        result = gst_rtsp_connection_receive_step (conn, &message);
+      }
+      g_assert_cmpint (result, ==, cases[test].result);
       GBytes *raw = gst_rtsp_connection_received_bytes (conn);
-      if (!small)
+      if (result == GST_RTSP_OK) {
         g_assert_cmpuint (g_bytes_get_size (raw), ==, response->len);
-      else
+        g_assert_cmpmem (message.body, message.body_size, "body", 4);
+      } else {
         g_assert_cmpuint (g_bytes_get_size (raw), <=, 65540);
+      }
       g_bytes_unref (raw);
       raw = gst_rtsp_connection_received_bytes (conn);
       g_assert_cmpuint (g_bytes_get_size (raw), ==, 0);
@@ -203,8 +230,8 @@ aggregate_capture_limit (void)
       gst_rtsp_connection_free (conn);
       close (peer);
       g_string_free (response, TRUE);
-      g_free (padding);
     }
+  g_print ("PASS incremental RTSP headers above 64 KiB and exact aggregate boundary\n");
 }
 
 static void
@@ -547,8 +574,10 @@ main (int argc, char **argv)
   versioned_transport ();
   incremental_duplex_write ();
   truncated_cancel ();
+  g_print ("PASS RTSP partial body cancellation\n");
   malformed ();
   limits_and_memory ();
+  g_print ("PASS RTSP malformed headers, body size and allocator facts\n");
   aggregate_capture_limit ();
   explicit_state (GST_RTSP_VERSION_1_0);
   explicit_state (GST_RTSP_VERSION_2_0);
