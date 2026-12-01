@@ -60,8 +60,10 @@ report (GstRuntimeRtpSession *session)
   return has_pli (bytes, length);
 }
 
+typedef enum { NO_PLI, EMPTY_PLI, NONEMPTY_PLI } PliShape;
+
 static void
-check_retention (gboolean pli, guint other)
+check_retention (PliShape pli, guint other)
 {
   GstRuntimeRtpSettings settings = { .ssrc = 7, .payload_type = 96, .clock_rate = 90000,
                                     .probation = 0, .rtcp_min_interval = 10 * GST_MSECOND,
@@ -86,14 +88,16 @@ check_retention (gboolean pli, guint other)
   g_assert_cmpint (gst_runtime_rtp_session_read (session, 1, bytes, sizeof (bytes),
                                                &length, 500 * GST_MSECOND), ==, 0);
   gint64 deadline = g_get_monotonic_time () + 500 * 1000;
-  for (guint i = 0; i < other + pli; i++)
+  for (guint i = 0; i < other + (pli != NO_PLI); i++)
     {
+      gboolean picture_loss = pli != NO_PLI && i == 0;
+      gboolean empty = picture_loss && pli == EMPTY_PLI;
       const guint8 feedback[] = { 128, 201, 0, 1, 0, 0, 0, 8,
-                                  129, (pli && i == 0) ? 206 : 205, 0,
-                                  (pli && i == 0) ? 2 : 3, 0, 0, 0, 8, 0, 0, 0, 8,
+                                  129, picture_loss ? 206 : 205, 0,
+                                  empty ? 2 : 3, 0, 0, 0, 8, 0, 0, 0, 8,
                                   0, i, 0, 0 };
       g_assert_cmpint (gst_runtime_rtp_session_write (session, 2, feedback,
-                       (pli && i == 0) ? sizeof (feedback) - 4 : sizeof (feedback)), ==, 0);
+                       empty ? sizeof (feedback) - 4 : sizeof (feedback)), ==, 0);
       g_mutex_lock (&receipt.mutex);
       while (receipt.count <= i)
         g_assert_true (g_cond_wait_until (&receipt.changed, &receipt.mutex, deadline));
@@ -103,7 +107,7 @@ check_retention (gboolean pli, guint other)
   while (gst_runtime_rtp_session_read (session, 2, bytes, sizeof (bytes), &length, 0) == 0)
     g_assert_false (has_pli (bytes, length));
   g_assert_cmpint (gst_runtime_rtp_session_feedback (session, 2, 8, 0, 0), ==, 1);
-  if (pli)
+  if (pli == EMPTY_PLI)
     {
       g_assert_false (report (session));
       /* Keep the established source, but advance its running time past the window. */
@@ -127,9 +131,10 @@ main (void)
 {
   extern void gst_runtime_initialize (void);
   gst_runtime_initialize ();
-  check_retention (TRUE, 0);
-  check_retention (FALSE, 32);
-  check_retention (TRUE, 32);
+  check_retention (EMPTY_PLI, 0);
+  check_retention (NO_PLI, 32);
+  check_retention (EMPTY_PLI, 32);
+  check_retention (NONEMPTY_PLI, 0);
   g_print ("PASS received PLI suppresses the wire report across unrelated feedback until expiry\n");
   return 0;
 }

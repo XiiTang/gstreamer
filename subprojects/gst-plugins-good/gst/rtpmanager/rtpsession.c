@@ -3240,6 +3240,7 @@ rtp_session_process_feedback (RTPSession * sess, GstRTCPPacket * packet,
   }
 
   if (src && type == GST_RTCP_TYPE_PSFB && fbtype == GST_RTCP_PSFB_TYPE_PLI
+      && fci_length == 0
       && sess->rtcp_feedback_retention_window != GST_CLOCK_TIME_NONE
       && GST_CLOCK_TIME_IS_VALID (pinfo->running_time)) {
     if (!GST_CLOCK_TIME_IS_VALID (src->latest_pli)

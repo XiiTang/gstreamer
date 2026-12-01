@@ -226,7 +226,17 @@ impl Rtsp {
     /// the same original response allowance as the admitted write and response.
     pub fn maintain(
         &mut self,
+        prepare: impl FnMut(&KeepaliveDue) -> Option<Result<Credential, Error>>,
+    ) -> Result<Option<KeepaliveEvent>, MaintenanceFailure> {
+        self.maintain_with_admission(prepare, || Ok(()))
+    }
+
+    /// Admit a fresh keepalive immediately before beginning its native write.
+    /// An admission refusal is a rejected exchange with no sequence number.
+    pub fn maintain_with_admission(
+        &mut self,
         mut prepare: impl FnMut(&KeepaliveDue) -> Option<Result<Credential, Error>>,
+        mut admit: impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<KeepaliveEvent>, MaintenanceFailure> {
         self.answer_step()
             .map_err(|(dispatch, error)| MaintenanceFailure {
@@ -235,7 +245,7 @@ impl Rtsp {
                 error,
             })?;
         let mut state = std::mem::take(&mut self.keepalives);
-        let result = state.step(self, &mut prepare);
+        let result = state.step(self, &mut prepare, &mut admit);
         self.keepalives = state;
         result
     }
@@ -293,6 +303,7 @@ impl State {
         &mut self,
         native: &mut Rtsp,
         prepare: &mut impl FnMut(&KeepaliveDue) -> Option<Result<Credential, Error>>,
+        admit: &mut impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<KeepaliveEvent>, MaintenanceFailure> {
         if let Some(event) = self.event.take() {
             return Ok(Some(event));
@@ -428,6 +439,9 @@ impl State {
         if self.selected.is_none() {
             return Ok(None);
         }
+        if let Err(error) = admit() {
+            return Ok(Some(self.reject_selected(error)));
+        }
         let schedule = self.schedules.get(due.session()).unwrap();
         let headers = [("Session", due.session())];
         let (result, dispatch) = native.request_begin_with(
@@ -446,7 +460,7 @@ impl State {
                     dispatch,
                     writing: true,
                 });
-                self.step(native, prepare)
+                self.step(native, prepare, admit)
             }
             Ok(false) => Ok(None),
             Err(error) => {

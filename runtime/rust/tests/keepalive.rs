@@ -144,6 +144,41 @@ fn pump(
     Ok(events)
 }
 #[test]
+fn fresh_keepalive_checks_admission_without_callback_authentication() {
+    let (mut native, peer) = connected(Version::V1);
+    native
+        .configure_keepalive("s", Some(configuration(KeepaliveMethod::Options)))
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(1);
+    let refused = loop {
+        if let Some(event) = native
+            .maintain_with_admission(|_| panic!("no authentication supplier"), || {
+                Err(Error::HOST_MEMORY)
+            })
+            .unwrap()
+        {
+            break event;
+        }
+        assert!(Instant::now() < end);
+        thread::yield_now();
+    };
+    assert_eq!(refused.sequence, None);
+    assert_eq!(
+        refused.kind,
+        KeepaliveEventKind::Rejected {
+            error: Error::HOST_MEMORY
+        }
+    );
+    native
+        .request("OPTIONS", URI, &[], &[], Duration::from_secs(1))
+        .0
+        .unwrap();
+    let request = peer.requests.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(request.contains("\r\nCSeq: 2\r\n"), "{request}");
+    assert!(!request.contains("\r\nSession: s\r\n"), "{request}");
+}
+
+#[test]
 fn both_versions_keepalive_is_explicit_cancellable_and_uses_the_same_session() {
     for version in [Version::V1, Version::V2] {
         for method in [KeepaliveMethod::Options, KeepaliveMethod::GetParameter] {

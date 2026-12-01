@@ -22,6 +22,10 @@ but the old comparator returned true for PLI. Stock cleanup also only
 ages retained feedback on internal sources. Apply the same age cutoff to
 the actual target at PLI generation, preserving the pending request and
 continuing to process other feedback.
+Only a PLI with empty FCI can refresh that timestamp, as required by RFC
+4585 §6.3.1.2. The stock buffer matcher does not match a standalone PLI.
+The private `rtp_pli_retention` regression waits for an extra-word PLI to
+reach the native RTCP receiver and checks that a valid local PLI goes out.
 
 At private codec materialization and parameter insertion, bound backing
 and send one typed native fact for a limit that actually fired. Stock codec
@@ -41,6 +45,15 @@ Confirmed SETUP uses one connection-wide generation. Physical input failure
 leaves the last confirmed native state. The fork transport test exercises
 absence, the live sibling and no dispatch after invalidation. Pre-admission
 capacity preserves empty dispatch.
+
+The private keepalive actor offers a final admission callback immediately
+before it begins a fresh write, including with no authentication supply.
+Upstream `gst_rtspsrc_send_keep_alive` writes directly with its own
+authentication and has no host process admission callback. A refusal in
+the private actor rejects that exchange before it has a CSeq. Its existing
+pending writer, Digest retry and response paths continue under the original
+admission. The `fresh_keepalive_checks_admission_without_callback_authentication`
+socket test checks rejection and the next ordinary request's CSeq.
 
 Stock RTSP ENOMEM is a body-size result at the parser. The runtime's raw
 capture can also reach its distinct combined cap. Return its own private
