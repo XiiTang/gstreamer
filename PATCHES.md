@@ -41,6 +41,14 @@ The transport fixture receives full-width DATA after a bounded CR/LF prefix
 and reads following control. Boundless ReceiveFailure maps native capture
 errors to the respective public limits.
 
+The private `runtime/tests/rtsp_transport.c` suite passed on Linux x86_64
+against `5ba474911f232c16406fdf490e283743e9377652`, including partial
+native output, the DATA envelope and the cumulative write boundary.
+Boundless `6cfa7dee0e43bde9bb1dadee72519e676d057127` linked that revision
+on Windows x86_64 and passed `respond_commits_at_the_outer_flush_while_the_actor_is_held`,
+`retiring_a_completed_native_data_write_does_not_arm_recovery` and
+`rtsp_current_reply_does_not_wait_for_next_maintenance_answer`.
+
 ## Bound native media retention
 
 Stock GStreamer 1.28.7 uses feedback-time pruning for sent TWCC history and
