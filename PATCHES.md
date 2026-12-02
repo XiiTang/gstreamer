@@ -2,23 +2,29 @@
 
 ## Report the prepared RTSP output boundary
 
-Stock GStreamer reports progress to its immediate stream. Boundless
+Stock GStreamer 1.28.9 reports progress to its immediate stream. Boundless
 provides a private stream whose bridge owns completion on the outer
 transport. Expose the cumulative native offset through the prepared
 serialization, before it writes a byte. All writes on that stream
 contribute, including DATA and authentication. Keep the existing
 per-message progress for native dispatch. The native transport fixture
 compares a control response's boundary after an interleaved write.
+Boundless's RTSP bridge uses it to settle Respond after the outer flush.
+Stock send errors and per-message dispatch stay with their existing owners.
 
 ## Bound interleaved DATA independently
 
 The private RTSP stream uses GStreamer's builder to retain exact receive
-bytes. Stock interleaved DATA has a separate 16-bit length, though the
-previous private capture and write checks applied the control limits.
+bytes. Stock GStreamer 1.28.9 interleaved DATA has a separate 16-bit length.
+The previous private capture and write checks applied the control limits.
 Bound skipped CR/LF bytes before the discriminator. A DATA capture starts
 at the dollar delimiter and holds up to 65,539 bytes. The native writer
 applies that same wire limit. A partial DATA header carries the DATA
-classification through the incremental builder.
+classification through the incremental builder. Preserve upstream EOF and
+parse outcomes, and the separate private control capture and Body limits.
+The transport fixture receives full-width DATA after a bounded CR/LF prefix
+and reads following control. Boundless ReceiveFailure maps native capture
+errors to the respective public limits.
 
 ## Bound native media retention
 
