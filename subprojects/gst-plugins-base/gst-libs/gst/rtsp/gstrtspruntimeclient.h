@@ -84,6 +84,7 @@ int gst_rtsp_runtime_client_send_data_begin (GstRTSPRuntimeClient *client, guint
                                              const guint8 *bytes, gsize length);
 GST_RTSP_API
 gsize gst_rtsp_runtime_client_written_bytes (GstRTSPRuntimeClient *client);
+guint64 gst_rtsp_runtime_client_write_boundary (const GstRTSPRuntimeClient *client);
 GST_RTSP_API void gst_rtsp_runtime_client_invalidate (GstRTSPRuntimeClient *client);
 /* The final response to the request in flight is read and checked, but changes
  * no session or track until take_response confirms it: its owner verifies it

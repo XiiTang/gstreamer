@@ -84,6 +84,8 @@ GBytes *gst_rtsp_connection_received_bytes (GstRTSPConnection *conn);
 GST_RTSP_API
 gsize gst_rtsp_connection_written_bytes (const GstRTSPConnection *conn);
 GST_RTSP_API
+guint64 gst_rtsp_connection_write_boundary (const GstRTSPConnection *conn);
+GST_RTSP_API
 guint32 gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn);
 
 /* Runtime supplied streams only: the result when a message body within the

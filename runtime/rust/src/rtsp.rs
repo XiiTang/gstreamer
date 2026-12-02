@@ -474,6 +474,11 @@ impl Rtsp {
             Error::check(code).map(|_| true)
         }
     }
+    /// Absolute end offset of the current serialization on the supplied
+    /// output stream. Read it after a successful begin, before writing.
+    pub fn write_boundary(&self) -> u64 {
+        unsafe { ffi::gst_runtime_rtsp_write_boundary(self.inner.0.as_ptr()) }
+    }
     /// True means the owned write completed. Partial wire progress is never replayed.
     pub fn write_step(&mut self) -> (Result<bool, Error>, Dispatch) {
         let mut dispatch = Dispatch::default();

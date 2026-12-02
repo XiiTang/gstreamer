@@ -151,6 +151,11 @@ gst_runtime_rtsp_respond_begin (GstRuntimeRtsp *client, int status, const char *
 {
   return respond_mode (client, status, reason, headers, count, body, length, 0, TRUE);
 }
+guint64
+gst_runtime_rtsp_write_boundary (const GstRuntimeRtsp *client)
+{
+  return gst_rtsp_runtime_client_write_boundary (client->client);
+}
 int
 gst_runtime_rtsp_write_step (GstRuntimeRtsp *client, guint32 *sequence, int *dispatch)
 {

@@ -92,6 +92,7 @@ unsafe extern "C" {
         body: *const u8,
         length: usize,
     ) -> c_int;
+    pub fn gst_runtime_rtsp_write_boundary(client: *const c_void) -> u64;
     pub fn gst_runtime_rtsp_write_step(
         client: *mut c_void,
         sequence: *mut u32,

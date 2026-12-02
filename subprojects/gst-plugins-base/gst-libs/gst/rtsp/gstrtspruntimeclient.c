@@ -580,6 +580,11 @@ gst_rtsp_runtime_client_received_bytes (GstRTSPRuntimeClient *client)
 {
   return gst_rtsp_connection_received_bytes (client->connection);
 }
+guint64
+gst_rtsp_runtime_client_write_boundary (const GstRTSPRuntimeClient *client)
+{
+  return gst_rtsp_connection_write_boundary (client->connection);
+}
 gsize
 gst_rtsp_runtime_client_written_bytes (GstRTSPRuntimeClient *client)
 {

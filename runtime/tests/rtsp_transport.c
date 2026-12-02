@@ -175,6 +175,36 @@ limits_and_memory (void)
     }
 }
 static void
+write_boundary_includes_data (void)
+{
+  int peer;
+  GstRTSPConnection *conn = connection (&peer, 4);
+  GstRTSPMessage message = { 0 };
+  const guint8 data[] = { 1, 2, 3, 4 };
+  gst_rtsp_message_init_data (&message, 2);
+  gst_rtsp_message_set_body (&message, data, sizeof (data));
+  g_assert_cmpint (gst_rtsp_connection_write_begin (conn, &message), ==, GST_RTSP_OK);
+  guint64 first = gst_rtsp_connection_write_boundary (conn);
+  g_assert_cmpuint (first, ==, 4 + sizeof (data));
+  g_assert_cmpint (gst_rtsp_connection_write_step (conn), ==, GST_RTSP_OK);
+  gst_rtsp_message_unset (&message);
+
+  guint8 wire[4096];
+  g_assert_cmpint (read (peer, wire, sizeof (wire)), ==, first);
+  gst_rtsp_message_init_response (&message, GST_RTSP_STS_OK, NULL, NULL);
+  message.type_data.response.version = GST_RTSP_VERSION_1_0;
+  gst_rtsp_message_add_header (&message, GST_RTSP_HDR_CSEQ, "1");
+  g_assert_cmpint (gst_rtsp_connection_write_begin (conn, &message), ==, GST_RTSP_OK);
+  guint64 second = gst_rtsp_connection_write_boundary (conn);
+  g_assert_cmpuint (second, >, first);
+  g_assert_cmpint (gst_rtsp_connection_write_step (conn), ==, GST_RTSP_OK);
+  g_assert_cmpint (read (peer, wire, sizeof (wire)), ==, second - first);
+  gst_rtsp_message_unset (&message);
+  gst_rtsp_connection_free (conn);
+  close (peer);
+}
+
+static void
 interleaved_capture_after_prefix (void)
 {
   enum { body = G_MAXUINT16, framing = 4, prefix = 65540 };
@@ -627,6 +657,7 @@ main (int argc, char **argv)
   g_print ("PASS RTSP malformed headers, body size and allocator facts\n");
   aggregate_capture_limit ();
   interleaved_capture_after_prefix ();
+  write_boundary_includes_data ();
   explicit_state (GST_RTSP_VERSION_1_0);
   explicit_state (GST_RTSP_VERSION_2_0);
   const gchar *invalid[] = {

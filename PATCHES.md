@@ -1,5 +1,15 @@
 # Boundless patches
 
+## Report the prepared RTSP output boundary
+
+Stock GStreamer reports progress to its immediate stream. Boundless
+provides a private stream whose bridge owns completion on the outer
+transport. Expose the cumulative native offset through the prepared
+serialization, before it writes a byte. All writes on that stream
+contribute, including DATA and authentication. Keep the existing
+per-message progress for native dispatch. The native transport fixture
+compares a control response's boundary after an interleaved write.
+
 ## Bound interleaved DATA independently
 
 The private RTSP stream uses GStreamer's builder to retain exact receive

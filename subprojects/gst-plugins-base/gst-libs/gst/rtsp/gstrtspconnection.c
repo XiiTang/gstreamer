@@ -166,6 +166,7 @@ struct _GstRTSPConnection
   gboolean runtime_io;
   GByteArray *received_bytes;
   gsize written_bytes;
+  guint64 runtime_output_bytes;
   guint capture_limit;
   gboolean capturing;
   gboolean capturing_data;
@@ -2212,6 +2213,17 @@ gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *messag
   conn->written_bytes = 0;
   return GST_RTSP_OK;
 }
+/* Absolute stream boundary of the serialization already admitted by
+ * write_begin. The outer transport can install its reply before write_step. */
+guint64
+gst_rtsp_connection_write_boundary (const GstRTSPConnection *conn)
+{
+  g_return_val_if_fail (conn && conn->runtime_writer, 0);
+  const GstRTSPSerializedMessage *writer = conn->runtime_writer;
+  return conn->runtime_output_bytes + (writer->data_size - writer->data_offset) +
+      (writer->body_data_size - writer->body_offset);
+}
+
 int
 gst_rtsp_connection_write_step (GstRTSPConnection *conn)
 {
@@ -2234,6 +2246,7 @@ gst_rtsp_connection_write_step (GstRTSPConnection *conn)
   gboolean cancelled = g_cancellable_is_cancelled (cancellable);
   g_object_unref (cancellable);
   conn->written_bytes += written;
+  conn->runtime_output_bytes += written;
   gsize header = MIN (written, writer->data_size - writer->data_offset);
   writer->data_offset += header;
   writer->body_offset += written - header;
@@ -2433,6 +2446,8 @@ gst_rtsp_connection_send_messages_usec (GstRTSPConnection * conn,
   g_clear_object (&cancellable);
 
   conn->written_bytes = bytes_written;
+  if (conn->runtime_io)
+    conn->runtime_output_bytes += bytes_written;
   clear_write_socket_timeout (conn);
 
   g_assert (bytes_written == bytes_to_write || res != GST_RTSP_OK);
