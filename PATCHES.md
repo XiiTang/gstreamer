@@ -22,6 +22,9 @@ contribute, including DATA and authentication. Keep the existing
 per-message progress for native dispatch. The native transport fixture
 compares a control response's boundary after an interleaved write.
 Boundless's RTSP bridge uses it to settle Respond after the outer flush.
+Export both boundary and existing write-step entry points from the runtime
+ABI. Windows qualification of the draft caught an unresolved write-step
+symbol when its export attribute was displaced.
 Stock send errors and per-message dispatch stay with their existing owners.
 
 ## Bound interleaved DATA independently
