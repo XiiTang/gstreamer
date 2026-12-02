@@ -94,6 +94,7 @@ guint32 gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn);
 #define GST_RTSP_RUNTIME_CAPTURE_LIMIT (-1003)
 #define GST_RTSP_RUNTIME_SESSION_LIMIT (-1004)
 #define GST_RTSP_RUNTIME_TRACK_LIMIT (-1005)
+#define GST_RTSP_RUNTIME_DATA_CAPTURE_LIMIT (-1006)
 /* Runtime tests only: the allocator a runtime reader uses for a message body,
  * or NULL for g_try_malloc. */
 GST_RTSP_API

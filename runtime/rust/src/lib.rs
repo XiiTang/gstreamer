@@ -27,6 +27,7 @@ impl Error {
     /// those limits stays `-4`.
     pub const HOST_MEMORY: Self = Self(-1002);
     pub const RTSP_CAPTURE_LIMIT: Self = Self(-1003);
+    pub const RTSP_DATA_CAPTURE_LIMIT: Self = Self(-1006);
     pub const RTSP_SESSION_LIMIT: Self = Self(-1004);
     pub const RTSP_TRACK_LIMIT: Self = Self(-1005);
     pub(crate) fn check(code: i32) -> Result<(), Self> {

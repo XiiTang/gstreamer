@@ -1,5 +1,15 @@
 # Boundless patches
 
+## Bound interleaved DATA independently
+
+The private RTSP stream uses GStreamer's builder to retain exact receive
+bytes. Stock interleaved DATA has a separate 16-bit length, though the
+previous private capture and write checks applied the control limits.
+Bound skipped CR/LF bytes before the discriminator. A DATA capture starts
+at the dollar delimiter and holds up to 65,539 bytes. The native writer
+applies that same wire limit. A partial DATA header carries the DATA
+classification through the incremental builder.
+
 ## Bound native media retention
 
 Stock GStreamer 1.28.7 uses feedback-time pruning for sent TWCC history and

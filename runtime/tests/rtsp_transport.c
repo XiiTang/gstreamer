@@ -175,6 +175,52 @@ limits_and_memory (void)
     }
 }
 static void
+interleaved_capture_after_prefix (void)
+{
+  enum { body = G_MAXUINT16, framing = 4, prefix = 65540 };
+  int peer;
+  GstRTSPConnection *conn = connection (&peer, 4);
+  GstRTSPMessage message = { 0 };
+  guint8 skipped[256];
+  memset (skipped, '\r', sizeof (skipped));
+  for (guint cursor = 0; cursor < prefix;) {
+    guint n = MIN (sizeof (skipped), prefix - cursor);
+    g_assert_cmpint (write (peer, skipped, n), ==, n);
+    g_assert_cmpint (gst_rtsp_connection_receive_step (conn, &message), ==, 1);
+    cursor += n;
+  }
+  guint8 *data = g_malloc0 (body + framing);
+  data[0] = '$';
+  data[1] = 2;
+  data[2] = data[3] = 0xff;
+  g_assert_cmpint (write (peer, data, 1), ==, 1);
+  g_assert_cmpint (gst_rtsp_connection_receive_step (conn, &message), ==, 1);
+  for (guint cursor = 1; cursor < body + framing;) {
+    guint n = MIN (sizeof (skipped), body + framing - cursor);
+    g_assert_cmpint (write (peer, data + cursor, n), ==, n);
+    cursor += n;
+    g_assert_cmpint (gst_rtsp_connection_receive_step (conn, &message), ==,
+        cursor == body + framing ? GST_RTSP_OK : 1);
+  }
+  GBytes *raw = gst_rtsp_connection_received_bytes (conn);
+  gsize length;
+  const guint8 *received = g_bytes_get_data (raw, &length);
+  g_assert_cmpmem (received, length, data, body + framing);
+  g_bytes_unref (raw);
+  g_free (data);
+  const char reply[] = "RTSP/1.0 200 OK\r\nCSeq: 0\r\n\r\n";
+  g_assert_cmpint (write (peer, reply, sizeof (reply) - 1), ==, sizeof (reply) - 1);
+  g_assert_cmpint (gst_rtsp_connection_receive_step (conn, &message), ==, GST_RTSP_OK);
+  raw = gst_rtsp_connection_received_bytes (conn);
+  received = g_bytes_get_data (raw, &length);
+  g_assert_cmpmem (received, length, reply, sizeof (reply) - 1);
+  g_bytes_unref (raw);
+  gst_rtsp_message_unset (&message);
+  gst_rtsp_connection_free (conn);
+  close (peer);
+}
+
+static void
 aggregate_capture_limit (void)
 {
   const struct {
@@ -580,6 +626,7 @@ main (int argc, char **argv)
   limits_and_memory ();
   g_print ("PASS RTSP malformed headers, body size and allocator facts\n");
   aggregate_capture_limit ();
+  interleaved_capture_after_prefix ();
   explicit_state (GST_RTSP_VERSION_1_0);
   explicit_state (GST_RTSP_VERSION_2_0);
   const gchar *invalid[] = {
