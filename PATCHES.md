@@ -1,5 +1,17 @@
 # Boundless patches
 
+## Separate a completed RTSP keepalive from its next write
+
+Stock GStreamer 1.28.9 separates reading a complete message from sending
+the next request. The supplied Boundless RTSP scheduler adds keepalives
+and automatic authentication. Its former maintenance entry could start a
+write before returning a completed keepalive. Expose the existing completed
+event for the receive turn. The Boundless worker pairs it with that exact
+native message and authentication result, then drives newly due work on
+the following turn. The worker still gives an ordinary final response to
+its waiting operation before starting maintenance. Boundless's RTSP
+keepalive and correlated-response fixture exercise both paths.
+
 ## Report the prepared RTSP output boundary
 
 Stock GStreamer 1.28.9 reports progress to its immediate stream. Boundless

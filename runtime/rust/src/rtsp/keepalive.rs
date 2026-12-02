@@ -215,6 +215,12 @@ impl Rtsp {
                 .as_ref()
                 .is_some_and(|auth| auth.writing)
     }
+    /// Take the completed exchange associated with the received message.
+    /// This does not begin or advance any native write.
+    pub fn take_maintenance_response(&mut self) -> Option<KeepaliveEvent> {
+        self.keepalives.event.take()
+    }
+
     /// Drives what the owner sends itself: a request sent again with an
     /// answer, then declared keepalives. Responses still leave through
     /// receive_step with their original headers, body and authentication
@@ -238,6 +244,9 @@ impl Rtsp {
         mut prepare: impl FnMut(&KeepaliveDue) -> Option<Result<Credential, Error>>,
         mut admit: impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<KeepaliveEvent>, MaintenanceFailure> {
+        if let Some(event) = self.take_maintenance_response() {
+            return Ok(Some(event));
+        }
         self.answer_step()
             .map_err(|(dispatch, error)| MaintenanceFailure {
                 session: None,
@@ -305,9 +314,6 @@ impl State {
         prepare: &mut impl FnMut(&KeepaliveDue) -> Option<Result<Credential, Error>>,
         admit: &mut impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<KeepaliveEvent>, MaintenanceFailure> {
-        if let Some(event) = self.event.take() {
-            return Ok(Some(event));
-        }
         if let Some(mut pending) = self.pending.take() {
             let failure = if self.now() >= pending.deadline {
                 Some(Error::TIMEOUT)
