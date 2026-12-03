@@ -1,5 +1,17 @@
 # Boundless patches
 
+## Report RTSP keepalive configuration refusals
+
+Upstream's RTSP connection has no per-Session operation for changing its
+maintenance schedule. The private scheduler returned the same invalid result
+for a missing Session, its admitted keepalive exchange and invalid options.
+Return distinct facts from the existing scheduler check for the first two.
+Preserve native option errors and the disposition of selected, pending and
+disabled cycles. The Boundless RTSP worker maps these facts at
+`ConfigureKeepalive`. Its controlled peer checks that a matching pending
+exchange keeps its result and that reconfiguration can follow that result
+(Boundless #1576).
+
 ## Separate a completed RTSP keepalive from its next write
 
 Stock GStreamer 1.28.9 separates reading a complete message from sending
