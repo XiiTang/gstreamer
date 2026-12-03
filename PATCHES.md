@@ -731,3 +731,6 @@ absolute boundary, independent reads and cancellation. Boundless's
 `request_and_respond_write_the_exact_signed_body_ceiling` exercises the actual
 Darwin socket at the full Request and Respond Body ceiling. The baseline
 Boundless `daf0e8d93` failed both macOS attempts before the peer read a head.
+Revision `8d093f0c194e` passed both Boundless ceiling attempts and the native
+`rtsp_transport` regression on macOS arm64. The native regression also passed
+its cancellation and exact aggregate-capture boundary cases.
