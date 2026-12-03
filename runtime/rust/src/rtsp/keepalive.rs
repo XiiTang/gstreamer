@@ -136,35 +136,49 @@ fn active(native: &Rtsp, session: &str) -> Result<bool, Error> {
     let session = text(session)?;
     Ok(unsafe { gst_runtime_rtsp_session_active(native.inner.0.as_ptr(), session.as_ptr()) } != 0)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepaliveConfigurationError {
+    SessionNotActive,
+    ExchangePending,
+    Native(Error),
+}
+
+impl From<Error> for KeepaliveConfigurationError {
+    fn from(error: Error) -> Self {
+        Self::Native(error)
+    }
+}
+
 impl Rtsp {
     pub fn configure_keepalive(
         &mut self,
         session: &str,
         options: Option<Keepalive>,
-    ) -> Result<Option<KeepaliveCancellation>, Error> {
-        if options.is_none() {
+    ) -> Result<Option<KeepaliveCancellation>, KeepaliveConfigurationError> {
+        let Some(options) = options else {
             if let Some(value) = self.keepalives.schedules.get(session) {
                 value.cancel.cancel();
             }
             return Ok(None);
+        };
+        if session.is_empty() || !active(self, session)? {
+            return Err(KeepaliveConfigurationError::SessionNotActive);
         }
-        if session.is_empty()
-            || !active(self, session)?
-            || self
-                .keepalives
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.session == session)
+        if self
+            .keepalives
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.session == session)
         {
-            return Err(Error::INVALID);
+            return Err(KeepaliveConfigurationError::ExchangePending);
         }
-        let options = options.unwrap();
         text(&options.uri)?;
         if options.uri.is_empty()
             || options.interval.is_zero()
             || options.response_timeout.is_zero()
         {
-            return Err(Error::INVALID);
+            return Err(Error::INVALID.into());
         }
         let now = self.keepalives.now();
         let next = now.checked_add(options.interval).ok_or(Error::INVALID)?;
@@ -362,7 +376,11 @@ impl State {
             .find(|session| matches!(native.session_info(session), Ok(None)))
             .cloned();
         if let Some(session) = retired {
-            if self.selected.as_ref().is_some_and(|due| due.session == session) {
+            if self
+                .selected
+                .as_ref()
+                .is_some_and(|due| due.session == session)
+            {
                 self.selected = None;
             }
             self.schedules.remove(&session).unwrap().cancel.cancel();

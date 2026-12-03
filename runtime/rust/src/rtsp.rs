@@ -3,8 +3,8 @@ mod keepalive;
 use crate::{Error, ffi, initialize};
 pub use authentication::{Credential, CredentialCallback, Observation};
 pub use keepalive::{
-    Keepalive, KeepaliveCancellation, KeepaliveDue, KeepaliveEvent, KeepaliveEventKind,
-    KeepaliveMethod, KeepaliveStatus, MaintenanceFailure,
+    Keepalive, KeepaliveCancellation, KeepaliveConfigurationError, KeepaliveDue, KeepaliveEvent,
+    KeepaliveEventKind, KeepaliveMethod, KeepaliveStatus, MaintenanceFailure,
 };
 use std::{
     cell::Cell,
