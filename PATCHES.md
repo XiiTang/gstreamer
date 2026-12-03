@@ -708,3 +708,26 @@ protocols::rtsp::tests::state_validation::state_validation_rtsp_truncated_respon
 and state_validation_rtsp_confirmed_response_survives_later_eof. Earlier native-
 marker evidence at b775eb54b64c1607f8135099800f5e82dce7ad62 passed on macOS arm64;
 the Boundless-only replacement is verified by the rebased integration run.
+
+## Size of incremental RTSP socket writes
+
+Darwin rejects a socket write whose aggregate length exceeds `INT_MAX`.
+A legal RTSP Body of `INT_MAX` bytes exceeds that limit when sent with its
+headers. The private incremental RTSP writer now passes at most that many
+bytes to each vector write and resumes from its existing offsets until the
+complete serialization reaches its recorded boundary. Boundless's
+`src/protocols/rtsp/worker.rs` drives this same writer for Request, Respond
+and interleaved Data.
+
+Upstream GStreamer 1.28.9's `gstrtspconnection.c` uses `writev_bytes` to
+resume partial I/O and map WouldBlock, cancellation and native errors. Those
+results and the private runtime's partial progress handling are preserved.
+The upstream synchronous send and watch paths are unchanged. The private
+incremental API is absent upstream. A draft for the owner awaits review in
+the Boundless test-triage report.
+
+The socketpair regression `incremental_duplex_write` checks partial bytes,
+absolute boundary, independent reads and cancellation. Boundless's
+`request_and_respond_write_the_exact_signed_body_ceiling` exercises the actual
+Darwin socket at the full Request and Respond Body ceiling. The baseline
+Boundless `daf0e8d93` failed both macOS attempts before the peer read a head.

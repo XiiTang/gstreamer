@@ -2232,13 +2232,17 @@ gst_rtsp_connection_write_step (GstRTSPConnection *conn)
   if (!writer) return GST_RTSP_OK;
   GOutputVector vectors[2];
   guint count = 0;
+  /* Darwin rejects socket writes whose vectors total more than INT_MAX.
+   * The serialized headers count toward that total even for a legal Body. */
+  gsize room = G_MAXINT;
   if (writer->data_offset < writer->data_size) {
     vectors[count].buffer = (writer->data_is_data_header ? writer->data_header : writer->data) + writer->data_offset;
-    vectors[count++].size = writer->data_size - writer->data_offset;
+    vectors[count].size = MIN (room, writer->data_size - writer->data_offset);
+    room -= vectors[count++].size;
   }
-  if (writer->body_offset < writer->body_data_size) {
+  if (room > 0 && writer->body_offset < writer->body_data_size) {
     vectors[count].buffer = writer->body_data + writer->body_offset;
-    vectors[count++].size = writer->body_data_size - writer->body_offset;
+    vectors[count++].size = MIN (room, writer->body_data_size - writer->body_offset);
   }
   GCancellable *cancellable = get_cancellable (conn);
   gsize written = 0;
@@ -2250,7 +2254,10 @@ gst_rtsp_connection_write_step (GstRTSPConnection *conn)
   gsize header = MIN (written, writer->data_size - writer->data_offset);
   writer->data_offset += header;
   writer->body_offset += written - header;
-  if (result == GST_RTSP_EINTR && !cancelled) return 1;
+  if (!cancelled && (result == GST_RTSP_EINTR ||
+          (result == GST_RTSP_OK && (writer->data_offset < writer->data_size ||
+                  writer->body_offset < writer->body_data_size))))
+    return 1;
   gst_rtsp_serialized_message_clear (writer);
   g_clear_pointer (&conn->runtime_writer, g_free);
   return cancelled ? GST_RTSP_EINTR : result;
