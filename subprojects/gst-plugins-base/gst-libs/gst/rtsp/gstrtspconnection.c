@@ -2192,20 +2192,19 @@ gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *messag
     gst_rtsp_serialized_message_clear (writer); g_free (writer);
     return GST_RTSP_EINVAL;
   }
-  if (writer->data_size > capture_maximum ||
-      writer->body_data_size > capture_maximum - writer->data_size) {
+  gsize body_size = writer->body_buffer ? gst_buffer_get_size (writer->body_buffer)
+                                        : writer->body_data_size;
+  if (writer->data_size > capture_maximum || body_size > capture_maximum - writer->data_size) {
+    /* Nothing was written, so the refused Request does not take its CSeq. */
+    if (message->type == GST_RTSP_MESSAGE_REQUEST) conn->cseq--;
     gst_rtsp_serialized_message_clear (writer); g_free (writer);
     return GST_RTSP_ENOMEM;
   }
   if (writer->body_data) writer->body_data = g_memdup2 (writer->body_data, writer->body_data_size);
   if (writer->body_buffer) {
-    gsize length = gst_buffer_get_size (writer->body_buffer);
-    if (length > capture_maximum - writer->data_size) {
-      gst_rtsp_serialized_message_clear (writer); g_free (writer); return GST_RTSP_ENOMEM;
-    }
-    writer->body_data = g_malloc (length);
-    gst_buffer_extract (writer->body_buffer, 0, writer->body_data, length);
-    writer->body_data_size = length;
+    writer->body_data = g_malloc (body_size);
+    gst_buffer_extract (writer->body_buffer, 0, writer->body_data, body_size);
+    writer->body_data_size = body_size;
     writer->body_buffer = NULL;
   }
   writer->borrowed = FALSE;

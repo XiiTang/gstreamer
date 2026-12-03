@@ -204,6 +204,44 @@ write_boundary_includes_data (void)
   close (peer);
 }
 
+/* A Request the aggregate limit refuses writes nothing and keeps its CSeq for
+ * the next Request. */
+static void
+refused_request_keeps_cseq (void)
+{
+  int peer;
+  GstRTSPConnection *conn = connection (&peer, 4);
+  GstRTSPMessage request = { 0 };
+  gst_rtsp_message_init_request (&request, GST_RTSP_OPTIONS,
+                                 "rtsps://never-resolve.invalid:443/live");
+  request.type_data.request.version = GST_RTSP_VERSION_2_0;
+  gchar *pad = g_strnfill (65540, 'p');
+  gst_rtsp_message_add_header_by_name (&request, "X-Pad", pad);
+  g_free (pad);
+  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn), ==, 1);
+  g_assert_cmpint (gst_rtsp_connection_write_begin (conn, &request), ==, GST_RTSP_ENOMEM);
+  g_assert_false (gst_rtsp_connection_write_pending (conn));
+  g_assert_cmpuint (gst_rtsp_connection_written_bytes (conn), ==, 0);
+  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn), ==, 1);
+  gst_rtsp_message_remove_header_by_name (&request, "X-Pad", -1);
+  for (guint sequence = 1; sequence <= 2; sequence++)
+    {
+      g_assert_cmpint (gst_rtsp_connection_write_begin (conn, &request), ==, GST_RTSP_OK);
+      g_assert_cmpint (gst_rtsp_connection_write_step (conn), ==, GST_RTSP_OK);
+      gchar wire[4096];
+      ssize_t count = read (peer, wire, sizeof (wire) - 1);
+      g_assert_cmpint (count, >, 0);
+      wire[count] = 0;
+      gchar *expected = g_strdup_printf ("\r\nCSeq: %u\r\n", sequence);
+      g_assert_nonnull (strstr (wire, expected));
+      g_free (expected);
+    }
+  gst_rtsp_message_unset (&request);
+  gst_rtsp_connection_free (conn);
+  close (peer);
+  g_print ("PASS refused incremental RTSP Request keeps its CSeq\n");
+}
+
 static void
 interleaved_capture_after_prefix (void)
 {
@@ -656,6 +694,7 @@ main (int argc, char **argv)
   limits_and_memory ();
   g_print ("PASS RTSP malformed headers, body size and allocator facts\n");
   aggregate_capture_limit ();
+  refused_request_keeps_cseq ();
   interleaved_capture_after_prefix ();
   write_boundary_includes_data ();
   explicit_state (GST_RTSP_VERSION_1_0);

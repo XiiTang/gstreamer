@@ -711,9 +711,9 @@ the Boundless-only replacement is verified by the rebased integration run.
 
 ## Retired incremental RTSP write size patch
 
-Boundless now limits the RTSP Body to 2,146,369,536 bytes and checks its
-remaining native write budget against the supplied head before reading the
-Body. Darwin rejects an aggregate socket send above INT_MAX. Linux caps the
+Boundless now limits the RTSP Body to 2,146,369,536 bytes. The private
+writer's aggregate check, described under "Refused RTSP write keeps its
+CSeq", bounds the serialized head and Body together. Darwin rejects an aggregate socket send above INT_MAX. Linux caps the
 vectors at INT_MAX rounded down to a page boundary. GLib uses 32-bit Winsock
 buffer lengths and byte counts on Windows.
 
@@ -722,7 +722,35 @@ upstream GStreamer 1.28.9, with the private runtime's existing cursor,
 partial-write and error handling. The runtime source and transport test
 match the previous Boundless pin, `5ba474911f23`. Boundless's
 `request_and_respond_write_the_exact_control_body_ceiling` verifies writes
-on the Darwin socket and early refusal when a larger head reduces the
-available Body budget.
+on the Darwin socket and the refusal of a Body above the ceiling.
 That test passed both isolated macOS arm64 attempts at Boundless
 `5dcab9f8e3f94b9d37c1d264c5c4579eb1b76b46` with the restored writer.
+
+## Refused RTSP write keeps its CSeq
+
+The private incremental writer, `gst_rtsp_connection_write_begin`, compares
+the complete serialization with the connection's aggregate limit, the Body
+limit plus 64 KiB, and refuses an oversized message with `GST_RTSP_ENOMEM`
+before writing a byte. Boundless uses that refusal as its single outbound
+size check, because only the serialization includes the generated CSeq,
+Date, Session, authentication and Content-Length fields
+(`protocols::media::native::rtsp_write_refusal` answers it as
+`limit_exceeded`). Serialization assigns a Request's CSeq, so the refusal
+used to leave a gap before the next Request on a usable connection, where
+RFC 7826 section 18.20 requires consecutive numbers. The size refusal now
+returns the number it took. The Body-buffer length joins the same check,
+so one refusal point covers both Body forms.
+
+Upstream GStreamer 1.28.9 has no aggregate check in its blocking send:
+`gst_rtsp_connection_send_messages_usec` serializes and writes, and a write
+error keeps the consumed CSeq because bytes may have left. That error path
+is unchanged here; only the refusal that precedes every write returns the
+number. Upstream `gst_rtsp_watch_send_messages` likewise serializes before
+its backlog refusal and keeps the number; the private runtime does not use
+the watch.
+
+The `refused_request_keeps_cseq` case in `runtime/tests/rtsp_transport.c`
+refuses an oversized Request with nothing written and then checks CSeq 1
+and 2 on the two following Requests. Boundless's
+`request_and_respond_apply_the_native_aggregate_limit` checks the same
+sequence through the RTSP driver.
