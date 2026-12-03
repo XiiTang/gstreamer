@@ -754,3 +754,12 @@ refuses an oversized Request with nothing written and then checks CSeq 1
 and 2 on the two following Requests. Boundless's
 `request_and_respond_apply_the_native_aggregate_limit` checks the same
 sequence through the RTSP driver.
+
+At `04da43d463a870e737b8418cdbd506de8bf96dc1`, the private
+`runtime/tests/rtsp_transport.c` suite, including `refused_request_keeps_cseq`,
+passed on macOS arm64 against that source's native build. Boundless
+`2c613a05e69de38afc38b75d0bc72dff8d329477` linked it and passed the RTSP,
+media and declaration tests on macOS arm64 and Windows x64, five stress runs
+of `request_and_respond_apply_the_native_aggregate_limit` on each, and both
+isolated Darwin runs of `request_and_respond_write_the_exact_control_body_ceiling`,
+whose live Request after the refused larger head carries CSeq 1.
