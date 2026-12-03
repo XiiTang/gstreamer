@@ -232,6 +232,52 @@ fn pending_supply_keeps_reads_live_and_one_generation_through_challenge() {
 }
 
 #[test]
+fn configuration_names_the_missing_session_and_the_pending_exchange() {
+    for (version, wire) in [(Version::V1, "1.0"), (Version::V2, "2.0")] {
+        let Fixture {
+            mut native,
+            mut peer,
+            clock,
+            ..
+        } = connected(version, wire);
+        let missing = native.configure_keepalive("missing", Some(configuration()));
+        assert_eq!(
+            missing.err(),
+            Some(KeepaliveConfigurationError::SessionNotActive)
+        );
+        native
+            .configure_keepalive("s", Some(configuration()))
+            .unwrap();
+        *clock.lock().unwrap() += Duration::from_secs(1);
+        let started = native
+            .maintain(|_| Some(Ok(credential("selected"))))
+            .unwrap();
+        finish_write(&mut native, started);
+        let sent = request(&mut peer);
+        assert!(sent.starts_with("GET_PARAMETER "));
+        let pending = native.configure_keepalive("s", Some(configuration()));
+        assert_eq!(
+            pending.err(),
+            Some(KeepaliveConfigurationError::ExchangePending)
+        );
+        native.configure_keepalive("s", None).unwrap();
+        assert!(
+            native
+                .keepalive_status("s")
+                .unwrap()
+                .pending_sequence
+                .is_some()
+        );
+        reply(&mut peer, wire, sequence(&sent), "");
+        native.receive(BUDGET).0.unwrap();
+        native
+            .configure_keepalive("s", Some(configuration()))
+            .unwrap();
+        assert!(native.keepalive_status("s").unwrap().enabled);
+    }
+}
+
+#[test]
 fn selected_supply_obeys_cancellation_replacement_and_original_deadline() {
     for (version, wire) in [(Version::V1, "1.0"), (Version::V2, "2.0")] {
         for mode in [

@@ -8,7 +8,9 @@ for a missing Session, its admitted keepalive exchange and invalid options.
 Return distinct facts from the existing scheduler check for the first two.
 Preserve native option errors and the disposition of selected, pending and
 disabled cycles. The Boundless RTSP worker maps these facts at
-`ConfigureKeepalive`. Its controlled peer checks that a matching pending
+`ConfigureKeepalive`. The native paired-stream regression checks both typed
+refusals and allows replacement after the original exchange settles. The
+Boundless controlled peer checks that a matching pending
 exchange keeps its result and that reconfiguration can follow that result
 (Boundless #1576).
 
