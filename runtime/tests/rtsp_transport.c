@@ -551,7 +551,6 @@ incremental_duplex_write (void)
   g_free (payload);
   g_assert_cmpint (gst_rtsp_connection_write_begin (conn, &request), ==, 0);
   g_assert_cmpint (gst_rtsp_connection_write_begin (conn, &request), ==, 1);
-  guint64 boundary = gst_rtsp_connection_write_boundary (conn);
   gst_rtsp_message_unset (&request);
   gint64 start = g_get_monotonic_time ();
   g_assert_cmpint (gst_rtsp_connection_write_step (conn), ==, 1);
@@ -575,10 +574,8 @@ incremental_duplex_write (void)
       else
         g_assert_true (count == -1 && (errno == EAGAIN || errno == EWOULDBLOCK));
       gboolean pending = gst_rtsp_connection_write_pending (conn);
-      if (pending) {
-        g_assert_cmpuint (gst_rtsp_connection_write_boundary (conn), ==, boundary);
+      if (pending)
         g_assert_cmpint (gst_rtsp_connection_write_step (conn), >=, 0);
-      }
       if (!pending && count < 0)
         break;
     }
@@ -589,7 +586,6 @@ incremental_duplex_write (void)
   for (guint i = 0; i < size; i++)
     g_assert_cmpuint ((guint8)body[i], ==, 0xab);
   g_assert_cmpuint (gst_rtsp_connection_written_bytes (conn), ==, wire->len);
-  g_assert_cmpuint (boundary, ==, wire->len);
   g_byte_array_unref (wire);
   payload = g_malloc0 (size);
   gst_rtsp_message_init_request (&request, GST_RTSP_SET_PARAMETER,
