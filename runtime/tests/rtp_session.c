@@ -75,6 +75,55 @@ blocked_writer (gpointer data)
       return NULL;
   g_assert_not_reached ();
 }
+/* Reporters whose RR the session's internal source holds. */
+typedef struct
+{
+  GHashTable *senders;
+} Reporters;
+static int
+collect_reporter (const GstRuntimeStatistic *statistic, gpointer data)
+{
+  Reporters *r = data;
+  if (statistic->kind == GST_RUNTIME_STATISTIC_UINT
+      && !g_strcmp0 (statistic->name, "rb-sender-ssrc"))
+    g_hash_table_add (r->senders, GUINT_TO_POINTER (statistic->unsigned_integer));
+  return 0;
+}
+static void
+reporters (GstRuntimeRtpSession *s, Reporters *r)
+{
+  g_hash_table_remove_all (r->senders);
+  g_assert_cmpint (gst_runtime_rtp_session_statistics (s, collect_reporter, r), ==, 0);
+}
+static void
+send_rr (GstRuntimeRtpSession *s, guint32 reporter)
+{
+  GstBuffer *report = gst_rtcp_buffer_new (1500);
+  GstRTCPBuffer mapped = GST_RTCP_BUFFER_INIT;
+  GstRTCPPacket packet;
+  g_assert_true (gst_rtcp_buffer_map (report, GST_MAP_READWRITE, &mapped));
+  g_assert_true (gst_rtcp_buffer_add_packet (&mapped, GST_RTCP_TYPE_RR, &packet));
+  gst_rtcp_packet_rr_set_ssrc (&packet, reporter);
+  g_assert_true (gst_rtcp_packet_add_rb (&packet, 7, 0, 0, 1, 0, 0, 0));
+  gst_rtcp_buffer_unmap (&mapped);
+  GstMapInfo map;
+  g_assert_true (gst_buffer_map (report, &map, GST_MAP_READ));
+  g_assert_cmpint (gst_runtime_rtp_session_write (s, 2, map.data, map.size), ==, 0);
+  gst_buffer_unmap (report, &map);
+  gst_buffer_unref (report);
+}
+/* Waits until the internal source holds an RR from `reporter`. */
+static void
+await_reporter (GstRuntimeRtpSession *s, Reporters *r, guint32 reporter)
+{
+  gint64 deadline = g_get_monotonic_time () + 5000000;
+  for (reporters (s, r); !g_hash_table_contains (r->senders, GUINT_TO_POINTER (reporter));
+       reporters (s, r))
+    {
+      g_assert_cmpint (g_get_monotonic_time (), <, deadline);
+      g_usleep (1000);
+    }
+}
 int
 main (int argc, char **argv)
 {
@@ -237,8 +286,35 @@ main (int argc, char **argv)
     }
   gst_runtime_rtp_session_free (o);
   test_sink_assert_none (&os);
+  /* A reporter the LRU trims takes its RR off the surviving internal source:
+   * the session keeps no entry, nor its memory, for a departed reporter. */
+  GstRuntimeRtpSettings churn = { 7, 96, 90000, 0, 10 * GST_MSECOND, TRUE, TRUE };
+  churn.bandwidth_bps = 128000;
+  TestSink cs = { 0 };
+  GstRuntimeDiagnosticSink c_sink = test_sink (&cs);
+  GstRuntimeRtpSession *c = gst_runtime_rtp_session_new (&churn, &c_sink, test_notify ());
+  g_assert_nonnull (c);
+  /* Sending makes the internal source active, so it takes report blocks. */
+  g_assert_cmpint (gst_runtime_rtp_session_write (c, 0, rtp, sizeof (rtp)), ==, 0);
+  g_assert_cmpint (gst_runtime_rtp_session_read (c, 0, buffer, sizeof (buffer), &length, GST_SECOND),
+                   ==, 0);
+  Reporters held_rr = { g_hash_table_new (g_direct_hash, g_direct_equal) };
+  send_rr (c, 1000);
+  await_reporter (c, &held_rr, 1000);
+  /* The session's default limit is 150 remote sources; the 151st reporter
+   * trims the oldest, 1000, before 1000 reports again. */
+  for (guint32 reporter = 1001; reporter <= 1150; reporter++)
+    send_rr (c, reporter);
+  await_reporter (c, &held_rr, 1150);
+  g_assert_false (g_hash_table_contains (held_rr.senders, GUINT_TO_POINTER (1000)));
+  for (guint32 reporter = 1001; reporter <= 1150; reporter++)
+    g_assert_true (g_hash_table_contains (held_rr.senders, GUINT_TO_POINTER (reporter)));
+  g_assert_cmpuint (g_hash_table_size (held_rr.senders), ==, 150);
+  g_hash_table_unref (held_rr.senders);
+  gst_runtime_rtp_session_free (c);
+  test_sink_assert_none (&cs);
   g_print ("RTP session: raw fields/rollover, native RR/stats, declared reports, full queue stop, "
-           "end of input drains "
+           "end of input drains, trimmed reporter RR retired "
            "passed\n");
   return 0;
 }

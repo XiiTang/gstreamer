@@ -65,7 +65,7 @@ on Windows x86_64 and passed `respond_commits_at_the_outer_flush_while_the_actor
 
 ## Bound native media retention
 
-Stock GStreamer 1.28.7 uses feedback-time pruning for sent TWCC history and
+Stock GStreamer 1.28.7, unchanged in 1.28.9, uses feedback-time pruning for sent TWCC history and
 a 300 ms timestamp window for the statistics history. Either can retain
 unmatched or undrained data indefinitely. Bound those histories and the
 completed report FIFO. Keep the MTU-derived receive count. The private
@@ -78,6 +78,16 @@ exact duplicates and refuse new entries above their 4,096 bound. Stock
 source timeout does not own the jitter mappings or clear the surviving
 receiver-report maps, and the native NACK ordering alone cannot find all
 equal sequences. Keep ordinary jitter loss and the existing packet wait.
+
+The receiver-report cleanup runs inside `remove_source` and walks the
+sources that remain in the table. Since 1.28.9 (`c17b7c65e3`, `3e045e8fad`)
+the LRU and CSRC removal sites steal the source from the table, call
+`remove_source` and then unref it; the cleanup takes the removed source as
+its argument and never looks it up, so it keeps upstream's ownership.
+Regression: `runtime/tests/rtp_session.c` records an RR from reporter 1000
+on the internal source, lets 150 further reporters trim 1000 through the
+LRU, and reads the statistics before 1000 reports again: its entry is gone
+and the other 150 remain.
 
 Replace retained RTCP feedback buffers with the most recent received PLI
 time for its source. Stock `g_queue_find_custom` interprets zero as a match
@@ -156,7 +166,7 @@ before sending C, waits through retained/coalescing native notify predicates,
 and still requires exact RTX mapping, repaired B, ordered A/B/C and PLI/FIR.
 The independent real-socket Boundless RTP/RTSP fixtures use the same policy.
 
-Upstream comparison (GStreamer 1.28.7): default jitter startup schedules DEADLINE
+Upstream comparison (GStreamer 1.28.7, unchanged in 1.28.9): default jitter startup schedules DEADLINE
 at PTS plus latency; increasing latency alone therefore holds initial output.
 `gst_rtp_jitter_buffer_fast_start` reschedules only that initial DEADLINE after
 `faststart-min-packets` consecutive packets. Once started, `handle_next_buffer`
@@ -243,7 +253,8 @@ DTLS output supports a non-consuming NULL-buffer length query, so the safe
 owner allocates nothing for an empty queue and exactly the known packet length
 otherwise. Failure precedence and non-consuming short-buffer refusal remain.
 
-Upstream comparison (GStreamer 1.28.7): appsink invokes sample/EOS callbacks
+Upstream comparison (GStreamer 1.28.7; 1.28.9 only keeps queued sticky events
+across a flush): appsink invokes sample/EOS callbacks
 with its committed queue state and holds a callback-table reference during
 calls; appsrc invokes need-data after removal and likewise retains callback
 data. We use these unchanged, with min-percent=100 for both packet and encoded
@@ -294,7 +305,7 @@ Results are recorded per revision/platform by the caller; this record does not
 claim unrun platforms or distribution acceptance.
 
 
-The `boundless` branch carries these patches on GStreamer 1.28.7. Each is
+The `boundless` branch carries these patches on GStreamer 1.28.9. Each is
 required by Boundless's native media runtime (`runtime/`): media engines and
 their state owned by an Execution, on connections and keys Boundless supplies.
 [`runtime/README.md`](runtime/README.md) gives each one's details and evidence.
@@ -317,7 +328,6 @@ their state owned by an Execution, on connections and keys Boundless supplies.
 | [RTSP authentication](runtime/README.md#rtsp-authentication-2026-10-06) | A connection's credential authenticates every request through http-auth, a 401 answered once. The runtime follows Boundless's http-auth pin, whose Digest `uri` alone admits obs-text, so a raw non-ASCII request URI is answered as sent | `runtime/rust/tests/rtsp.rs` and `keepalive.rs` |
 | [Track state after the connection ends](runtime/README.md#track-state-after-the-connection-ends-2026-10-14) | A track keeps the state its last response confirmed; only the client becomes unusable | `runtime/rust/tests/rtsp.rs` `a_track_keeps_its_confirmed_state_when_its_connection_ends`; `runtime/tests/rtsp_transport.c` |
 | [A reply whose proof fails changes no track](runtime/README.md#a-reply-whose-proof-fails-changes-no-track-2026-10-15) | A Digest request's final response changes a track only once its proof is accepted | `runtime/rust/tests/rtsp.rs` `a_reply_whose_digest_proof_fails_changes_no_track` |
-| [H264/H265 dropped RTP extensions](runtime/README.md#h264h265-dropped-rtp-extensions-2026-10-02) | Upstream MR !12389, backported: a dropped FU or NAL clears its delayed header extensions | `runtime/tests/depay_extensions.c` in `runtime/tests/full_native.py` |
 | [RTP session end of input](#rtp-session-end-of-input-boundless-453) | A receive failure ends the session's input instead of abandoning it: what native already accepted (appsrc, `rtpsession`, jitterbuffer) still reaches the reader, and the reader learns when it has all of it | `runtime/tests/rtp_session.c` end-of-input drain in `runtime/tests/full_native.py`; Boundless `rtp::tests::relayed_packets_precede_the_relays_broken_datagram` |
 | Rename project integration to Boundless | The runtime crate and build name the project | Builds |
 | [RTSP body allocation failure](#rtsp-body-allocation-failure-boundless-batch-d-f7) | A runtime reader answers a body within its limits that cannot be allocated as `GST_RTSP_RUNTIME_HOST_MEMORY`, so it is told from a message past the limits (`GST_RTSP_ENOMEM`) | `runtime/tests/rtsp_transport.c` `limits_and_memory` |
@@ -777,3 +787,10 @@ media and declaration tests on macOS arm64 and Windows x64, five stress runs
 of `request_and_respond_apply_the_native_aggregate_limit` on each, and both
 isolated Darwin runs of `request_and_respond_write_the_exact_control_body_ceiling`,
 whose live Request after the refused larger head carries CSeq 1.
+
+## Retired H264/H265 dropped-extension backport
+
+GStreamer 1.28.8 carries upstream MR !12389 (`cd9b775098`, `bf4c2760d1`,
+`d395106ced`), so the three backported commits drop out of the 1.28.9
+rebuild. `runtime/tests/depay_extensions.c` stays in
+`runtime/tests/full_native.py` and now checks the release code.
