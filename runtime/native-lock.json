@@ -1,0 +1,6 @@
+{
+  "libsrtp": {
+    "repository": "https://github.com/XiiTang/libsrtp.git",
+    "revision": "9d6fb29a7c90a3b96f4b59eea5ce6386d5ed0b0a"
+  }
+}

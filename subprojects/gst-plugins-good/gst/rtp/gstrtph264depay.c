@@ -21,6 +21,7 @@
 #  include "config.h"
 #endif
 
+#include "gstrtpboundlesslimits.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -481,6 +482,11 @@ gst_rtp_h264_set_src_caps (GstRtpH264Depay * rtph264depay)
     for (i = 0; i < rtph264depay->pps->len; i++)
       len += 2 + gst_buffer_get_size (g_ptr_array_index (rtph264depay->pps, i));
 
+    if (len > GST_RTP_MATERIALIZATION_MAX) {
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph264depay));
+      gst_caps_unref (srccaps);
+      return FALSE;
+    }
     codec_data = gst_buffer_new_and_alloc (len);
     gst_buffer_map (codec_data, &map, GST_MAP_READWRITE);
     data = map.data;
@@ -629,6 +635,10 @@ gst_rtp_h264_set_src_caps (GstRtpH264Depay * rtph264depay)
       len += 4 + gst_buffer_get_size (g_ptr_array_index (rtph264depay->pps, i));
     }
 
+    if (len > GST_RTP_MATERIALIZATION_MAX) {
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph264depay));
+      return FALSE;
+    }
     codec_data = gst_buffer_new_and_alloc (len);
     gst_buffer_map (codec_data, &map, GST_MAP_WRITE);
     data = map.data;
@@ -676,6 +686,7 @@ gst_rtp_h264_add_sps_pps (GstElement * rtph264, GPtrArray * sps_array,
   GstMapInfo map;
   guchar type;
   guint i;
+  GPtrArray *arrays[] = { sps_array, pps_array };
 
   gst_buffer_map (nal, &map, GST_MAP_READ);
 
@@ -711,6 +722,8 @@ gst_rtp_h264_add_sps_pps (GstElement * rtph264, GPtrArray * sps_array,
           goto drop;
         } else {
           gst_buffer_unmap (sps, &spsmap);
+          if (!gst_rtp_parameter_fits (rtph264, arrays, 2, nal, sps))
+            goto drop;
           g_ptr_array_remove_index (sps_array, i);
           g_ptr_array_add (sps_array, nal);
           GST_LOG_OBJECT (rtph264, "Modified SPS %u, replacing", sps_id);
@@ -720,6 +733,8 @@ gst_rtp_h264_add_sps_pps (GstElement * rtph264, GPtrArray * sps_array,
       gst_buffer_unmap (sps, &spsmap);
     }
     GST_LOG_OBJECT (rtph264, "Adding new SPS %u", sps_id);
+    if (!gst_rtp_parameter_fits (rtph264, arrays, 2, nal, NULL))
+      goto drop;
     g_ptr_array_add (sps_array, nal);
   } else if (type == 8) {
     guint32 sps_id;
@@ -752,6 +767,8 @@ gst_rtp_h264_add_sps_pps (GstElement * rtph264, GPtrArray * sps_array,
           goto drop;
         } else {
           gst_buffer_unmap (pps, &ppsmap);
+          if (!gst_rtp_parameter_fits (rtph264, arrays, 2, nal, pps))
+            goto drop;
           g_ptr_array_remove_index (pps_array, i);
           g_ptr_array_add (pps_array, nal);
           GST_LOG_OBJECT (rtph264, "Modified PPS %u:%u, replacing",
@@ -762,6 +779,8 @@ gst_rtp_h264_add_sps_pps (GstElement * rtph264, GPtrArray * sps_array,
       gst_buffer_unmap (pps, &ppsmap);
     }
     GST_LOG_OBJECT (rtph264, "Adding new PPS %u:%i", sps_id, pps_id);
+    if (!gst_rtp_parameter_fits (rtph264, arrays, 2, nal, NULL))
+      goto drop;
     g_ptr_array_add (pps_array, nal);
   } else {
     goto drop;
@@ -818,6 +837,10 @@ gst_rtp_h264_depay_setcaps (GstRTPBaseDepayload * depayload, GstCaps * caps)
     guint len, total;
     gint i;
 
+    if (strlen (ps) > GST_RTP_MATERIALIZATION_MAX) {
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph264depay));
+      return FALSE;
+    }
     params = g_strsplit (ps, ",", 0);
 
     /* count total number of bytes in base64. Also include the sync bytes in
@@ -833,6 +856,11 @@ gst_rtp_h264_depay_setcaps (GstRTPBaseDepayload * depayload, GstCaps * caps)
       len += sizeof (sync_bytes);
     }
     /* we seriously overshoot the length, but it's fine. */
+    if (len > GST_RTP_MATERIALIZATION_MAX) {
+      g_strfreev (params);
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph264depay));
+      return FALSE;
+    }
     codec_data = gst_buffer_new_and_alloc (len);
 
     gst_buffer_map (codec_data, &map, GST_MAP_WRITE);
@@ -1275,6 +1303,16 @@ gst_rtp_h264_depay_process (GstRTPBaseDepayload * depayload, GstRTPBuffer * rtp)
     gboolean consumed = FALSE;
 
     timestamp = GST_BUFFER_PTS (rtp->buffer);
+
+    /* Bound the native incomplete access unit, including NAL/JPEG header growth.
+     * An outer appsrc limit cannot bound fragments retained by the depayloader. */
+    if (gst_adapter_available (rtph264depay->adapter) + gst_adapter_available (rtph264depay->picture_adapter)
+        + 2 * (gsize) gst_rtp_buffer_get_payload_len (rtp) + 1024 > 16 * 1024 * 1024) {
+      gst_rtp_materialization_limit (GST_ELEMENT (rtph264depay));
+      gst_adapter_clear (rtph264depay->adapter);
+      gst_adapter_clear (rtph264depay->picture_adapter);
+      return NULL;
+    }
 
     payload_len = gst_rtp_buffer_get_payload_len (rtp);
     payload = gst_rtp_buffer_get_payload (rtp);

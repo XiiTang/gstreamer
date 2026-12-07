@@ -1994,6 +1994,16 @@ remove_source (RTPSession * sess, RTPSource * source, gboolean byetimeout)
     }
   }
 
+  GHashTableIter sources;
+  gpointer value;
+  g_hash_table_iter_init (&sources, sess->ssrcs[sess->mask_idx]);
+  while (g_hash_table_iter_next (&sources, NULL, &value)) {
+    RTPSource *recipient = value;
+    g_mutex_lock (&recipient->received_rr_lock);
+    g_hash_table_remove (recipient->received_rr, GUINT_TO_POINTER (source->ssrc));
+    g_mutex_unlock (&recipient->received_rr_lock);
+  }
+
   remove_source_from_lru_queue (sess, source);
 
   if (byetimeout)
@@ -3257,8 +3267,13 @@ rtp_session_process_feedback (RTPSession * sess, GstRTCPPacket * packet,
       gst_buffer_unref (fci_buffer);
   }
 
-  if (src && sess->rtcp_feedback_retention_window != GST_CLOCK_TIME_NONE) {
-    rtp_source_retain_rtcp_packet (src, packet, pinfo->running_time);
+  if (src && type == GST_RTCP_TYPE_PSFB && fbtype == GST_RTCP_PSFB_TYPE_PLI
+      && fci_length == 0
+      && sess->rtcp_feedback_retention_window != GST_CLOCK_TIME_NONE
+      && GST_CLOCK_TIME_IS_VALID (pinfo->running_time)) {
+    if (!GST_CLOCK_TIME_IS_VALID (src->latest_pli)
+        || src->latest_pli < pinfo->running_time)
+      src->latest_pli = pinfo->running_time;
   }
 
   if ((src && src->internal) ||
@@ -3918,6 +3933,9 @@ rtp_session_next_timeout (RTPSession * sess, GstClockTime current_time)
   if (GST_CLOCK_TIME_IS_VALID (sess->next_early_rtcp_time)) {
     GST_DEBUG ("have early rtcp time");
     result = sess->next_early_rtcp_time;
+    if (GST_CLOCK_TIME_IS_VALID (sess->next_rtcp_check_time)
+        && sess->next_rtcp_check_time < result)
+      result = sess->next_rtcp_check_time;
     goto early_exit;
   }
 
@@ -4185,26 +4203,6 @@ session_fir (RTPSession * sess, ReportData * data)
     gst_rtcp_packet_remove (packet);
 }
 
-static gboolean
-has_pli_compare_func (gconstpointer a, gconstpointer ignored)
-{
-  GstRTCPPacket packet;
-  GstRTCPBuffer rtcp = { NULL, };
-  gboolean ret = FALSE;
-
-  gst_rtcp_buffer_map ((GstBuffer *) a, GST_MAP_READ, &rtcp);
-
-  if (gst_rtcp_buffer_get_first_packet (&rtcp, &packet)) {
-    if (gst_rtcp_packet_get_type (&packet) == GST_RTCP_TYPE_PSFB &&
-        gst_rtcp_packet_fb_get_type (&packet) == GST_RTCP_PSFB_TYPE_PLI)
-      ret = TRUE;
-  }
-
-  gst_rtcp_buffer_unmap (&rtcp);
-
-  return ret;
-}
-
 /* construct PLI */
 static void
 session_pli (const gchar * key, RTPSource * source, ReportData * data)
@@ -4215,8 +4213,15 @@ session_pli (const gchar * key, RTPSource * source, ReportData * data)
   if (!source->send_pli)
     return;
 
-  if (rtp_source_has_retained (source, has_pli_compare_func, NULL))
-    return;
+  GstClockTime window = data->sess->rtcp_feedback_retention_window;
+  if (GST_CLOCK_TIME_IS_VALID (source->latest_pli)
+      && GST_CLOCK_TIME_IS_VALID (window)) {
+    if (!GST_CLOCK_TIME_IS_VALID (data->running_time)
+        || data->running_time < window
+        || source->latest_pli >= data->running_time - window)
+      return;
+    source->latest_pli = GST_CLOCK_TIME_NONE;
+  }
 
   if (!gst_rtcp_buffer_add_packet (rtcp, GST_RTCP_TYPE_PSFB, packet))
     /* exit because the packet is full, will put next request in a
@@ -4362,8 +4367,7 @@ session_cleanup (const gchar * key, RTPSource * source, ReportData * data)
   /* check for outdated collisions */
   if (source->internal) {
     GST_DEBUG ("Timing out collisions for %x", source->ssrc);
-    rtp_source_timeout (source, data->current_time, data->running_time,
-        sess->rtcp_feedback_retention_window);
+    rtp_source_timeout (source, data->current_time);
   }
 
   /* nothing else to do when without RTCP */
@@ -4567,7 +4571,9 @@ is_rtcp_time (RTPSession * sess, GstClockTime current_time, ReportData * data)
   else
     stats = &sess->stats;
 
-  if (GST_CLOCK_TIME_IS_VALID (sess->next_early_rtcp_time))
+  if (GST_CLOCK_TIME_IS_VALID (sess->next_early_rtcp_time)
+      && (!GST_CLOCK_TIME_IS_VALID (sess->next_rtcp_check_time)
+          || sess->next_early_rtcp_time < sess->next_rtcp_check_time))
     data->is_early = TRUE;
   else
     data->is_early = FALSE;
@@ -5058,9 +5064,15 @@ rtp_session_request_early_rtcp (RTPSession * sess, GstClockTime current_time,
 
   RTP_SESSION_LOCK (sess);
 
-  /* We assume a feedback profile if something is requesting RTCP
-   * to be sent */
-  sess->rtp_profile = GST_RTP_PROFILE_AVPF;
+  /* A send request cannot change the explicitly negotiated RTP profile.
+   * AVP/SAVP can only use a regular transmission already due in this window. */
+  if (sess->rtp_profile != GST_RTP_PROFILE_AVPF
+      && sess->rtp_profile != GST_RTP_PROFILE_SAVPF) {
+    ret = GST_CLOCK_TIME_IS_VALID (sess->next_rtcp_check_time)
+        && sess->next_rtcp_check_time >= current_time
+        && sess->next_rtcp_check_time - current_time <= max_delay;
+    goto end;
+  }
 
   /* Check if already requested */
   /*  RFC 4585 section 3.5.2 step 2 */
@@ -5311,9 +5323,17 @@ rtp_session_request_nack (RTPSession * sess, guint32 ssrc, guint16 seqnum,
   if (source == NULL)
     goto no_source;
 
+  if (max_delay >= GST_CLOCK_TIME_NONE - now) {
+    RTP_SESSION_UNLOCK (sess);
+    return FALSE;
+  }
+
   GST_DEBUG ("request NACK for SSRC %08x, #%u, deadline %" GST_TIME_FORMAT,
       ssrc, seqnum, GST_TIME_ARGS (now + max_delay));
-  rtp_source_register_nack (source, seqnum, now + max_delay);
+  if (!rtp_source_register_nack (source, seqnum, now + max_delay)) {
+    RTP_SESSION_UNLOCK (sess);
+    return FALSE;
+  }
   RTP_SESSION_UNLOCK (sess);
 
   if (!rtp_session_send_rtcp_internal (sess, now, max_delay)) {

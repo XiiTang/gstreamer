@@ -125,6 +125,9 @@ gst_rtsp_serialized_message_clear (GstRTSPSerializedMessage * msg)
     g_free (msg->body_data);
     gst_buffer_replace (&msg->body_buffer, NULL);
   }
+  volatile guint8 *wipe = (volatile guint8 *) msg->data;
+  for (gsize i = 0; wipe && i < msg->data_size; i++)
+    wipe[i] = 0;
   g_free (msg->data);
 }
 
@@ -150,6 +153,8 @@ typedef enum
 
 #define TUNNELID_LEN   24
 
+typedef struct _GstRTSPBuilder GstRTSPBuilder;
+
 struct _GstRTSPConnection
 {
   /*< private > */
@@ -158,6 +163,17 @@ struct _GstRTSPConnection
   GstRTSPVersion version;
 
   gboolean server;
+  gboolean runtime_io;
+  GByteArray *received_bytes;
+  gsize written_bytes;
+  guint64 runtime_output_bytes;
+  guint capture_limit;
+  gboolean capturing;
+  gboolean capturing_data;
+  GstRTSPBuilder *runtime_builder;
+  GstRTSPMessage *runtime_message;
+  GstRTSPSerializedMessage *runtime_writer;
+  gpointer (*runtime_body_allocator) (gsize size);
   GSocketClient *client;
   GIOStream *stream0;
   GIOStream *stream1;
@@ -197,7 +213,7 @@ struct _GstRTSPConnection
   gboolean remember_session_id; /* remember the session id or not */
 
   /* Session state */
-  gint cseq;                    /* sequence number */
+  gint64 cseq;                  /* sequence number; reject exhaustion before serialization */
   gchar session_id[512];        /* session id */
   gint timeout;                 /* session timeout in seconds */
   GTimer *timer;                /* timeout timer */
@@ -246,7 +262,7 @@ enum
 };
 
 /* a structure for constructing RTSPMessages */
-typedef struct
+struct _GstRTSPBuilder
 {
   gint state;
   GstRTSPResult status;
@@ -256,7 +272,7 @@ typedef struct
   guint line;
   guint8 *body_data;
   guint body_len;
-} GstRTSPBuilder;
+};
 
 /* function prototypes */
 static void add_auth_header (GstRTSPConnection * conn,
@@ -451,6 +467,68 @@ gst_rtsp_connection_create (const GstRTSPUrl * url, GstRTSPConnection ** conn)
   *conn = newconn;
 
   return GST_RTSP_OK;
+}
+
+GstRTSPResult
+gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
+    GSocket *socket, guint body_limit, GstRTSPConnection **conn)
+{
+  GstRTSPConnection *value;
+  GstRTSPResult result;
+  g_return_val_if_fail (url && G_IS_SOCKET (socket) && conn, GST_RTSP_EINVAL);
+  *conn = NULL;
+  if (body_limit > G_MAXUINT - 65536 || !g_socket_is_connected (socket) ||
+      g_socket_get_socket_type (socket) != G_SOCKET_TYPE_STREAM)
+    return GST_RTSP_EINVAL;
+  result = gst_rtsp_connection_create (url, &value);
+  if (result != GST_RTSP_OK)
+    return result;
+  value->runtime_io = TRUE;
+  value->server = FALSE;
+  value->manual_http = TRUE;
+  value->remember_session_id = FALSE;
+  value->content_length_limit = body_limit;
+  value->capture_limit = body_limit + 65536;
+  value->received_bytes = g_byte_array_new ();
+  value->stream0 = G_IO_STREAM (g_socket_connection_factory_create_connection (socket));
+  value->socket0 = socket;
+  value->read_socket = value->write_socket = socket;
+  value->input_stream = g_io_stream_get_input_stream (value->stream0);
+  value->output_stream = g_io_stream_get_output_stream (value->stream0);
+  g_mutex_init (&value->socket_use_mutex);
+  *conn = value;
+  return GST_RTSP_OK;
+}
+
+GBytes *
+gst_rtsp_connection_received_bytes (GstRTSPConnection *conn)
+{
+  g_return_val_if_fail (conn && conn->runtime_io, NULL);
+  GByteArray *bytes = conn->received_bytes;
+  conn->received_bytes = g_byte_array_new ();
+  return g_byte_array_free_to_bytes (bytes);
+}
+
+gsize
+gst_rtsp_connection_written_bytes (const GstRTSPConnection *conn)
+{
+  g_return_val_if_fail (conn && conn->runtime_io, 0);
+  return conn->written_bytes;
+}
+
+guint32
+gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn)
+{
+  g_return_val_if_fail (conn && conn->runtime_io, 0);
+  return conn->cseq <= G_MAXINT32 ? (guint32) conn->cseq : 0;
+}
+
+void
+gst_rtsp_connection_set_runtime_body_allocator (GstRTSPConnection *conn,
+    gpointer (*allocate) (gsize size))
+{
+  g_return_if_fail (conn && conn->runtime_io);
+  conn->runtime_body_allocator = allocate;
 }
 
 static gboolean
@@ -1165,6 +1243,8 @@ gst_rtsp_connection_connect_with_response_usec (GstRTSPConnection * conn,
 
   g_return_val_if_fail (conn != NULL, GST_RTSP_EINVAL);
   g_return_val_if_fail (conn->url != NULL, GST_RTSP_EINVAL);
+  if (conn->runtime_io)
+    return GST_RTSP_EINVAL;
   g_return_val_if_fail (conn->stream0 == NULL, GST_RTSP_EINVAL);
 
   to = timeout * 1000;
@@ -1506,12 +1586,13 @@ writev_bytes (GOutputStream * stream, GOutputVector * vectors, gint n_vectors,
     gsize * bytes_written, gboolean block, GCancellable * cancellable)
 {
   gsize _bytes_written = 0;
-  gsize written;
+  gsize written = 0;
   GstRTSPResult ret;
   GError *err = NULL;
   GPollableReturn res = G_POLLABLE_RETURN_OK;
 
   while (n_vectors > 0) {
+    written = 0;
     if (block) {
       if (G_UNLIKELY (!g_output_stream_writev (stream, vectors, n_vectors,
                   &written, cancellable, &err))) {
@@ -1552,7 +1633,7 @@ writev_bytes (GOutputStream * stream, GOutputVector * vectors, gint n_vectors,
   /* ERRORS */
 error:
   {
-    *bytes_written = _bytes_written;
+    *bytes_written = _bytes_written + written;
 
     if (err)
       GST_WARNING ("%s", err->message);
@@ -1595,7 +1676,7 @@ fill_raw_bytes (GstRTSPConnection * conn, guint8 * buffer, guint size,
     gsize count = size - out;
     GCancellable *cancellable;
 
-    cancellable = conn->may_cancel ? get_cancellable (conn) : NULL;
+    cancellable = (conn->runtime_io || conn->may_cancel) ? get_cancellable (conn) : NULL;
 
     if (block)
       r = g_input_stream_read (conn->input_stream, (gchar *) & buffer[out],
@@ -1669,6 +1750,19 @@ fill_bytes (GstRTSPConnection * conn, guint8 * buffer, guint size,
   return out;
 }
 
+/* The discriminator selects the capture allowance. The parser's body
+ * state is shared by DATA and control messages. */
+static GstRTSPResult
+capture_bytes (GstRTSPConnection *conn, const guint8 *bytes, guint length)
+{
+  guint maximum = conn->capturing_data ? G_MAXUINT16 + 4u : conn->capture_limit;
+  if (length > maximum - conn->received_bytes->len)
+    return (GstRTSPResult) (conn->capturing_data ?
+        GST_RTSP_RUNTIME_DATA_CAPTURE_LIMIT : GST_RTSP_RUNTIME_CAPTURE_LIMIT);
+  g_byte_array_append (conn->received_bytes, bytes, length);
+  return GST_RTSP_OK;
+}
+
 static GstRTSPResult
 read_bytes (GstRTSPConnection * conn, guint8 * buffer, guint * idx, guint size,
     gboolean block)
@@ -1691,6 +1785,11 @@ read_bytes (GstRTSPConnection * conn, guint8 * buffer, guint * idx, guint size,
     if (G_UNLIKELY (r <= 0))
       goto error;
 
+    if (conn->capturing) {
+      res = capture_bytes (conn, &buffer[*idx], r);
+      if (res != GST_RTSP_OK)
+        return res;
+    }
     left -= r;
     *idx += r;
   }
@@ -1759,8 +1858,12 @@ read_line (GstRTSPConnection * conn, guint8 * buffer, guint * idx, guint size,
       /* need to read ahead one more character to know what to do... */
       i = 0;
       res = read_bytes (conn, &read_ahead, &i, 1, block);
-      if (G_UNLIKELY (res != GST_RTSP_OK))
+      if (G_UNLIKELY (res != GST_RTSP_OK)) {
+        /* A nonblocking read may stop exactly after CR or LF. Preserve
+         * that consumed byte just like the existing CRLF prefix states. */
+        if (conn->read_ahead == 0) conn->read_ahead = c;
         return res;
+      }
 
       if (read_ahead == ' ' || read_ahead == '\t') {
         if (conn->read_ahead == READ_AHEAD_CRLFCR) {
@@ -1817,6 +1920,8 @@ read_line (GstRTSPConnection * conn, guint8 * buffer, guint * idx, guint size,
 
     if (G_LIKELY (*idx < size - 1))
       buffer[(*idx)++] = c;
+    else if (conn->runtime_io)
+      return GST_RTSP_EPARSE;
   }
   buffer[*idx] = '\0';
 
@@ -1949,11 +2054,13 @@ serialize_message (GstRTSPConnection * conn, GstRTSPMessage * message,
 
   switch (message->type) {
     case GST_RTSP_MESSAGE_REQUEST:
+      if (conn->cseq > G_MAXINT32)
+        return FALSE;
       str = g_string_new ("");
 
       /* create request string, add CSeq */
       g_string_append_printf (str, "%s %s RTSP/%s\r\n"
-          "CSeq: %d\r\n",
+          "CSeq: %" G_GINT64_FORMAT "\r\n",
           gst_rtsp_method_as_text (message->type_data.request.method),
           message->type_data.request.uri,
           gst_rtsp_version_as_text (message->type_data.request.version),
@@ -2068,6 +2175,91 @@ serialize_message (GstRTSPConnection * conn, GstRTSPMessage * message,
   return TRUE;
 }
 
+/* One owned serialization at a time. Admission and progress are separate so
+ * partial writes cannot prevent the owner from servicing inbound control/data. */
+int
+gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *message)
+{
+  g_return_val_if_fail (conn && conn->runtime_io && message, GST_RTSP_EINVAL);
+  if (conn->runtime_writer) return 1;
+  gboolean data = message->type == GST_RTSP_MESSAGE_DATA;
+  guint body_maximum = data ? G_MAXUINT16 : conn->content_length_limit;
+  guint capture_maximum = data ? G_MAXUINT16 + 4u : conn->capture_limit;
+  if (!gst_rtsp_message_is_safe_to_serialize (message) ||
+      message->body_size > body_maximum) return GST_RTSP_EINVAL;
+  GstRTSPSerializedMessage *writer = g_new0 (GstRTSPSerializedMessage, 1);
+  if (!serialize_message (conn, message, writer)) {
+    gst_rtsp_serialized_message_clear (writer); g_free (writer);
+    return GST_RTSP_EINVAL;
+  }
+  gsize body_size = writer->body_buffer ? gst_buffer_get_size (writer->body_buffer)
+                                        : writer->body_data_size;
+  if (writer->data_size > capture_maximum || body_size > capture_maximum - writer->data_size) {
+    /* Nothing was written, so the refused Request does not take its CSeq. */
+    if (message->type == GST_RTSP_MESSAGE_REQUEST) conn->cseq--;
+    gst_rtsp_serialized_message_clear (writer); g_free (writer);
+    return GST_RTSP_ENOMEM;
+  }
+  if (writer->body_data) writer->body_data = g_memdup2 (writer->body_data, writer->body_data_size);
+  if (writer->body_buffer) {
+    writer->body_data = g_malloc (body_size);
+    gst_buffer_extract (writer->body_buffer, 0, writer->body_data, body_size);
+    writer->body_data_size = body_size;
+    writer->body_buffer = NULL;
+  }
+  writer->borrowed = FALSE;
+  conn->runtime_writer = writer;
+  conn->written_bytes = 0;
+  return GST_RTSP_OK;
+}
+/* Absolute stream boundary of the serialization already admitted by
+ * write_begin. The outer transport can install its reply before write_step. */
+guint64
+gst_rtsp_connection_write_boundary (const GstRTSPConnection *conn)
+{
+  g_return_val_if_fail (conn && conn->runtime_writer, 0);
+  const GstRTSPSerializedMessage *writer = conn->runtime_writer;
+  return conn->runtime_output_bytes + (writer->data_size - writer->data_offset) +
+      (writer->body_data_size - writer->body_offset);
+}
+
+int
+gst_rtsp_connection_write_step (GstRTSPConnection *conn)
+{
+  g_return_val_if_fail (conn && conn->runtime_io, GST_RTSP_EINVAL);
+  GstRTSPSerializedMessage *writer = conn->runtime_writer;
+  if (!writer) return GST_RTSP_OK;
+  GOutputVector vectors[2];
+  guint count = 0;
+  if (writer->data_offset < writer->data_size) {
+    vectors[count].buffer = (writer->data_is_data_header ? writer->data_header : writer->data) + writer->data_offset;
+    vectors[count++].size = writer->data_size - writer->data_offset;
+  }
+  if (writer->body_offset < writer->body_data_size) {
+    vectors[count].buffer = writer->body_data + writer->body_offset;
+    vectors[count++].size = writer->body_data_size - writer->body_offset;
+  }
+  GCancellable *cancellable = get_cancellable (conn);
+  gsize written = 0;
+  GstRTSPResult result = writev_bytes (conn->output_stream, vectors, count, &written, FALSE, cancellable);
+  gboolean cancelled = g_cancellable_is_cancelled (cancellable);
+  g_object_unref (cancellable);
+  conn->written_bytes += written;
+  conn->runtime_output_bytes += written;
+  gsize header = MIN (written, writer->data_size - writer->data_offset);
+  writer->data_offset += header;
+  writer->body_offset += written - header;
+  if (result == GST_RTSP_EINTR && !cancelled) return 1;
+  gst_rtsp_serialized_message_clear (writer);
+  g_clear_pointer (&conn->runtime_writer, g_free);
+  return cancelled ? GST_RTSP_EINTR : result;
+}
+gboolean
+gst_rtsp_connection_write_pending (GstRTSPConnection *conn)
+{
+  return conn && conn->runtime_writer != NULL;
+}
+
 /**
  * gst_rtsp_connection_send_usec:
  * @conn: a #GstRTSPConnection
@@ -2127,6 +2319,13 @@ gst_rtsp_connection_send_messages_usec (GstRTSPConnection * conn,
   g_return_val_if_fail (conn != NULL, GST_RTSP_EINVAL);
   g_return_val_if_fail (messages != NULL || n_messages == 0, GST_RTSP_EINVAL);
 
+  if (conn->runtime_writer) return GST_RTSP_EINVAL;
+  conn->written_bytes = 0;
+  if (conn->runtime_io) {
+    for (guint n = 0; n < n_messages; n++)
+      if (!gst_rtsp_message_is_safe_to_serialize (&messages[n]))
+        return GST_RTSP_EINVAL;
+  }
   serialized_messages = g_newa (GstRTSPSerializedMessage, n_messages);
   memset (serialized_messages, 0,
       sizeof (GstRTSPSerializedMessage) * n_messages);
@@ -2245,6 +2444,9 @@ gst_rtsp_connection_send_messages_usec (GstRTSPConnection * conn,
       TRUE, cancellable);
   g_clear_object (&cancellable);
 
+  conn->written_bytes = bytes_written;
+  if (conn->runtime_io)
+    conn->runtime_output_bytes += bytes_written;
   clear_write_socket_timeout (conn);
 
   g_assert (bytes_written == bytes_to_write || res != GST_RTSP_OK);
@@ -2616,8 +2818,11 @@ cseq_validation (GstRTSPConnection * conn, GstRTSPMessage * message)
     }
 
     errno = 0;
-    cseq = g_ascii_strtoll (cseq_header, NULL, 10);
-    if (errno != 0 || cseq < 0) {
+    gchar *end;
+    cseq = g_ascii_strtoll (cseq_header, &end, 10);
+    if (errno != 0 || cseq < 0 || (conn->runtime_io &&
+        (!cseq_header[0] || *end || cseq > G_MAXINT32 ||
+         gst_rtsp_message_get_header (message, GST_RTSP_HDR_CSEQ, NULL, 1) == GST_RTSP_OK))) {
       /* CSeq has no valid value */
       goto invalid_format;
     }
@@ -2654,15 +2859,29 @@ build_next (GstRTSPBuilder * builder, GstRTSPMessage * message,
       case STATE_START:
       {
         guint8 c;
+        gboolean capturing = conn->capturing;
 
+        /* The skipped CR/LF prefix has the control capture bound. DATA
+         * starts exactly at its delimiter, even after a full prefix. */
+        conn->capturing = FALSE;
         builder->offset = 0;
         res =
             read_bytes (conn, (guint8 *) builder->buffer, &builder->offset, 1,
             block);
+        conn->capturing = capturing;
         if (res != GST_RTSP_OK)
           goto done;
 
         c = builder->buffer[0];
+        if (capturing) {
+          if (c == '$') {
+            g_byte_array_set_size (conn->received_bytes, 0);
+            conn->capturing_data = TRUE;
+          }
+          res = capture_bytes (conn, &c, 1);
+          if (res != GST_RTSP_OK)
+            goto done;
+        }
 
         /* we have 1 bytes now and we can see if this is a data message or
          * not */
@@ -2738,8 +2957,11 @@ build_next (GstRTSPBuilder * builder, GstRTSPMessage * message,
                       GST_RTSP_HDR_X_SESSIONCOOKIE, NULL, 0) != GST_RTSP_OK)) {
             /* there is, prepare to read the body */
             errno = 0;
-            content_length_parsed = g_ascii_strtoll (hdrval, NULL, 10);
-            if (errno != 0 || content_length_parsed < 0) {
+            gchar *end;
+            content_length_parsed = g_ascii_strtoll (hdrval, &end, 10);
+            if (errno != 0 || content_length_parsed < 0 || (conn->runtime_io &&
+                (!hdrval[0] || *end ||
+                 gst_rtsp_message_get_header (message, GST_RTSP_HDR_CONTENT_LENGTH, NULL, 1) == GST_RTSP_OK))) {
               res = GST_RTSP_EPARSE;
               goto invalid_body_len;
             } else if (content_length_parsed > conn->content_length_limit) {
@@ -2747,11 +2969,15 @@ build_next (GstRTSPBuilder * builder, GstRTSPMessage * message,
               goto invalid_body_len;
             }
             builder->body_len = content_length_parsed;
-            builder->body_data = g_try_malloc (builder->body_len + 1);
+            builder->body_data = conn->runtime_body_allocator
+                ? conn->runtime_body_allocator (builder->body_len + 1)
+                : g_try_malloc (builder->body_len + 1);
             /* we can't do much here, we need the length to know how many bytes
-             * we need to read next and when allocation fails, we can't read the payload. */
+             * we need to read next and when allocation fails, we can't read the payload.
+             * A runtime reader tells this from a body past its limit. */
             if (builder->body_data == NULL) {
-              res = GST_RTSP_ENOMEM;
+              res = conn->runtime_io
+                  ? (GstRTSPResult) GST_RTSP_RUNTIME_HOST_MEMORY : GST_RTSP_ENOMEM;
               goto invalid_body_len;
             }
 
@@ -2959,6 +3185,38 @@ no_message:
   }
 }
 
+/* A native incremental reader using the same builder as GstRTSPWatch.
+ * 1 means that the caller should service other work and poll again. */
+int
+gst_rtsp_connection_receive_step (GstRTSPConnection *conn, GstRTSPMessage *message)
+{
+  g_return_val_if_fail (conn && conn->runtime_io && conn->manual_http && message,
+      GST_RTSP_EINVAL);
+  if (!conn->runtime_builder) {
+    conn->runtime_builder = g_new0 (GstRTSPBuilder, 1);
+    conn->runtime_message = g_new0 (GstRTSPMessage, 1);
+    g_byte_array_set_size (conn->received_bytes, 0);
+    conn->capturing_data = FALSE;
+  }
+  GCancellable *cancellable = get_cancellable (conn);
+  GstRTSPResult result;
+  if (g_cancellable_is_cancelled (cancellable)) result = GST_RTSP_EINTR;
+  else {
+    conn->capturing = TRUE;
+    result = build_next (conn->runtime_builder, conn->runtime_message, conn, FALSE);
+    conn->capturing = FALSE;
+  }
+  gboolean pending = result == GST_RTSP_EINTR && !g_cancellable_is_cancelled (cancellable);
+  g_object_unref (cancellable);
+  if (pending) return 1;
+  gst_rtsp_message_unset (message);
+  *message = *conn->runtime_message;
+  g_clear_pointer (&conn->runtime_message, g_free);
+  build_reset (conn->runtime_builder);
+  g_clear_pointer (&conn->runtime_builder, g_free);
+  return result;
+}
+
 /**
  * gst_rtsp_connection_receive_usec:
  * @conn: a #GstRTSPConnection
@@ -2986,12 +3244,20 @@ gst_rtsp_connection_receive_usec (GstRTSPConnection * conn,
   g_return_val_if_fail (message != NULL, GST_RTSP_EINVAL);
   g_return_val_if_fail (conn->read_socket != NULL, GST_RTSP_EINVAL);
 
+  /* Do not discard an incremental reader's partial message. */
+  if (conn->runtime_builder) return GST_RTSP_EINVAL;
   /* configure timeout if any */
   set_read_socket_timeout (conn, timeout);
 
+  if (conn->runtime_io) {
+    g_byte_array_set_size (conn->received_bytes, 0);
+    conn->capturing_data = FALSE;
+    conn->capturing = TRUE;
+  }
   memset (&builder, 0, sizeof (GstRTSPBuilder));
   res = build_next (&builder, message, conn, TRUE);
 
+  conn->capturing = FALSE;
   clear_read_socket_timeout (conn);
 
   if (G_UNLIKELY (res != GST_RTSP_OK))
@@ -3138,6 +3404,16 @@ gst_rtsp_connection_free (GstRTSPConnection * conn)
     conn->
         accept_certificate_destroy_notify (conn->accept_certificate_user_data);
 
+  if (conn->runtime_writer) {
+    gst_rtsp_serialized_message_clear (conn->runtime_writer);
+    g_free (conn->runtime_writer);
+  }
+  if (conn->runtime_builder) {
+    build_reset (conn->runtime_builder);
+    g_free (conn->runtime_builder);
+  }
+  if (conn->runtime_message) gst_rtsp_message_free (conn->runtime_message);
+  g_clear_pointer (&conn->received_bytes, g_byte_array_unref);
   g_timer_destroy (conn->timer);
   gst_rtsp_url_free (conn->url);
   g_free (conn->proxy_host);
@@ -3189,6 +3465,31 @@ gst_rtsp_connection_poll_usec (GstRTSPConnection * conn, GstRTSPEvent events,
   g_return_val_if_fail (revents != NULL, GST_RTSP_EINVAL);
   g_return_val_if_fail (conn->read_socket != NULL, GST_RTSP_EINVAL);
   g_return_val_if_fail (conn->write_socket != NULL, GST_RTSP_EINVAL);
+
+  if (conn->runtime_io && conn->read_socket == conn->write_socket) {
+    GError *error = NULL;
+    GIOCondition requested = G_IO_HUP | G_IO_ERR;
+    if (events & GST_RTSP_EV_READ)
+      requested |= G_IO_IN;
+    if (events & GST_RTSP_EV_WRITE)
+      requested |= G_IO_OUT;
+    cancellable = get_cancellable (conn);
+    gboolean ready = g_socket_condition_timed_wait (conn->read_socket,
+        requested, timeout ? timeout : -1, cancellable, &error);
+    g_clear_object (&cancellable);
+    *revents = 0;
+    if (!ready) {
+      GstRTSPResult result = gst_rtsp_result_from_g_io_error (error, GST_RTSP_ESYS);
+      g_clear_error (&error);
+      return result;
+    }
+    condition = g_socket_condition_check (conn->read_socket, requested);
+    if ((events & GST_RTSP_EV_READ) && (condition & (G_IO_IN | G_IO_HUP | G_IO_ERR)))
+      *revents |= GST_RTSP_EV_READ;
+    if ((events & GST_RTSP_EV_WRITE) && (condition & (G_IO_OUT | G_IO_HUP | G_IO_ERR)))
+      *revents |= GST_RTSP_EV_WRITE;
+    return GST_RTSP_OK;
+  }
 
   ctx = g_main_context_new ();
 

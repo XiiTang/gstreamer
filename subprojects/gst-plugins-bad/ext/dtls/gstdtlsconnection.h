@@ -48,7 +48,9 @@ typedef struct _GstDtlsConnectionPrivate GstDtlsConnectionPrivate;
  * SRTP Cipher selected by the DTLS handshake, should match the enums in gstsrtp
  */
 typedef enum {
-    GST_DTLS_SRTP_CIPHER_AES_128_ICM = 1
+    GST_DTLS_SRTP_CIPHER_AES_128_ICM = 1,
+    GST_DTLS_SRTP_CIPHER_AES_128_GCM = 3,
+    GST_DTLS_SRTP_CIPHER_AES_256_GCM = 4
 } GstDtlsSrtpCipher;
 
 /**
@@ -59,11 +61,26 @@ typedef enum {
  * SRTP Auth selected by the DTLS handshake, should match the enums in gstsrtp
  */
 typedef enum {
+    GST_DTLS_SRTP_AUTH_NULL = 0,
     GST_DTLS_SRTP_AUTH_HMAC_SHA1_32 = 1,
     GST_DTLS_SRTP_AUTH_HMAC_SHA1_80 = 2
 } GstDtlsSrtpAuth;
 
-#define GST_DTLS_SRTP_MASTER_KEY_LENGTH 30
+/* Key storage is sized for the negotiated profile and cleansed on release. */
+GstBuffer *gst_dtls_srtp_key_buffer (gconstpointer key, guint length);
+/* Only callable before starting a new handshake. No fallback profiles. */
+gboolean gst_dtls_connection_set_srtp_profiles (GstDtlsConnection *, const gchar *);
+
+/* A private owner may verify the entire presented chain outside OpenSSL's
+ * trust store. DER slices are borrowed only for the duration of the callback;
+ * index zero is the leaf. Installing it after start is forbidden. */
+typedef struct {
+  const guint8 *data;
+  gsize length;
+} GstDtlsCertificateDer;
+typedef gboolean (*GstDtlsVerifyChain) (const GstDtlsCertificateDer *, gsize, gpointer);
+gboolean gst_dtls_connection_set_chain_verifier (GstDtlsConnection *,
+    GstDtlsVerifyChain, gpointer);
 
 typedef enum
 {
@@ -103,6 +120,9 @@ void gst_dtls_connection_check_timeout(GstDtlsConnection *);
  * Stops the connections, it is not required to call this function.
  */
 void gst_dtls_connection_stop(GstDtlsConnection *);
+/* Exclusive owner shutdown, never from a connection callback. Unlike stop,
+ * joins timeout work even if a clock callback briefly holds another reference. */
+void gst_dtls_connection_stop_and_join(GstDtlsConnection *);
 
 /*
  * Closes the connection, the function will block until the connection has been stopped.
@@ -150,6 +170,14 @@ GstFlowReturn gst_dtls_connection_process(GstDtlsConnection *, gpointer ptr, gsi
  *   - Any GstFlowReturn set with gst_dtls_connection_set_flow_return()
  */
 GstFlowReturn gst_dtls_connection_send(GstDtlsConnection *, gconstpointer ptr, gsize len, gsize *written, GError **err);
+
+/* Construction-only, one registration. Called under the connection lock for every
+ * originating failure before it is observable; must not re-enter the connection.
+ * data is borrowed through stop_and_join. Refusal (NULL, already installed, or
+ * started/stopped) stores and calls nothing; data remains the caller's. */
+typedef void (*GstDtlsConnectionFailureCallback) (GstDtlsConnection *, const GError *, gpointer);
+gboolean gst_dtls_connection_set_failure_callback (GstDtlsConnection *,
+    GstDtlsConnectionFailureCallback, gpointer data);
 
 G_END_DECLS
 

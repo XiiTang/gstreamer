@@ -72,6 +72,37 @@ GstRTSPResult      gst_rtsp_connection_create_from_socket (GSocket * socket,
                                                        const gchar * initial_buffer,
                                                        GstRTSPConnection ** conn);
 
+/* Client mode over a Runtime-owned local transport bridge. This constructor
+ * never resolves names, creates remote sockets, performs TLS or sends requests.
+ * Connect/reconnect and automatic HTTP tunneling are unavailable in this mode.
+ * Receive remains cancellable after the first byte of a message. */
+GST_RTSP_API
+GstRTSPResult gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
+    GSocket *socket, guint body_limit, GstRTSPConnection **conn);
+GST_RTSP_API
+GBytes *gst_rtsp_connection_received_bytes (GstRTSPConnection *conn);
+GST_RTSP_API
+gsize gst_rtsp_connection_written_bytes (const GstRTSPConnection *conn);
+GST_RTSP_API
+guint64 gst_rtsp_connection_write_boundary (const GstRTSPConnection *conn);
+GST_RTSP_API
+guint32 gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn);
+
+/* Runtime supplied streams only: the result when a message body within the
+ * reader's limits cannot be allocated, so the host is out of memory.
+ * GST_RTSP_ENOMEM stays the answer for a message past those limits; upstream
+ * answers GST_RTSP_ENOMEM for both. */
+#define GST_RTSP_RUNTIME_HOST_MEMORY (-1002)
+#define GST_RTSP_RUNTIME_CAPTURE_LIMIT (-1003)
+#define GST_RTSP_RUNTIME_SESSION_LIMIT (-1004)
+#define GST_RTSP_RUNTIME_TRACK_LIMIT (-1005)
+#define GST_RTSP_RUNTIME_DATA_CAPTURE_LIMIT (-1006)
+/* Runtime tests only: the allocator a runtime reader uses for a message body,
+ * or NULL for g_try_malloc. */
+GST_RTSP_API
+void gst_rtsp_connection_set_runtime_body_allocator (GstRTSPConnection *conn,
+    gpointer (*allocate) (gsize size));
+
 GST_RTSP_API
 GstRTSPResult      gst_rtsp_connection_accept                 (GSocket * socket, GstRTSPConnection ** conn, GCancellable * cancellable);
 
@@ -392,6 +423,19 @@ GstRTSPResult      gst_rtsp_watch_wait_backlog       (GstRTSPWatch * watch,
 G_GNUC_END_IGNORE_DEPRECATIONS
 
 #endif /* GST_DISABLE_DEPRECATED */
+
+/* Runtime supplied streams only: one nonblocking native parser step.
+ * Returns 1 while partial, 0 for a complete message, negative on failure. */
+GST_RTSP_API
+int gst_rtsp_connection_receive_step (GstRTSPConnection *conn, GstRTSPMessage *message);
+
+/* Native single-message admission/progress: 1 means occupied or pending. */
+GST_RTSP_API
+int gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *message);
+GST_RTSP_API
+int gst_rtsp_connection_write_step (GstRTSPConnection *conn);
+GST_RTSP_API
+gboolean gst_rtsp_connection_write_pending (GstRTSPConnection *conn);
 
 G_END_DECLS
 

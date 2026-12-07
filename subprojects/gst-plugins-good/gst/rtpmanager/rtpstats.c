@@ -674,7 +674,21 @@ GstStructure *
 rtp_twcc_stats_process_packets (RTPTWCCStats * stats, GArray * twcc_packets)
 {
   rtp_twcc_stats_calculate_stats (stats, twcc_packets);
-  g_array_append_vals (stats->packets, twcc_packets->data, twcc_packets->len);
+  const guint limit = 8192;
+  guint count = 0;
+  guint first = twcc_packets->len;
+  while (first > 0 && count < limit) {
+    RTPTWCCPacket *packet = &g_array_index (twcc_packets, RTPTWCCPacket, --first);
+    if (GST_CLOCK_TIME_IS_VALID (packet->local_ts))
+      count++;
+  }
+  if (stats->packets->len > limit - count)
+    g_array_remove_range (stats->packets, 0, stats->packets->len - (limit - count));
+  for (guint i = first; i < twcc_packets->len; i++) {
+    RTPTWCCPacket packet = g_array_index (twcc_packets, RTPTWCCPacket, i);
+    if (GST_CLOCK_TIME_IS_VALID (packet.local_ts))
+      g_array_append_val (stats->packets, packet);
+  }
   rtp_twcc_stats_calculate_windowed_stats (stats);
   return rtp_twcc_stats_get_stats_structure (stats);
 }

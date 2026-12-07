@@ -501,6 +501,12 @@ insert_cname_ssrc_mapping (GstRtpJitterBuffer * jbuf, const gchar * cname,
     }
   }
 
+  if (g_list_length (jbuf->priv->cname_ssrc_mappings) >= 150) {
+    GList *oldest = g_list_last (jbuf->priv->cname_ssrc_mappings);
+    cname_ssrc_mapping_free (oldest->data);
+    jbuf->priv->cname_ssrc_mappings =
+        g_list_delete_link (jbuf->priv->cname_ssrc_mappings, oldest);
+  }
   map = g_new0 (CNameSSRCMapping, 1);
   map->cname = g_strdup (cname);
   map->ssrc = ssrc;
@@ -4135,6 +4141,9 @@ handle_next_buffer (GstRtpJitterBuffer * jitterbuffer)
    * previous packet seqnum assume no gap. */
   if (G_UNLIKELY (next_seqnum == -1)) {
     GST_DEBUG_OBJECT (jitterbuffer, "First buffer #%d", seqnum);
+    /* The chain may have seen a serialized event ahead of this buffer. */
+    if (gst_rtp_jitter_buffer_fast_start (jitterbuffer))
+      update_current_timer (jitterbuffer);
     /* we don't know what the next_seqnum should be, the chain function should
      * have scheduled a DEADLINE timer that will increment next_seqnum when it
      * fires, so wait for that */
@@ -4697,6 +4706,8 @@ pause:
       if (priv->segment_seqnum != GST_SEQNUM_INVALID)
         gst_event_set_seqnum (event, priv->segment_seqnum);
       gst_pad_push_event (priv->srcpad, event);
+    } else if (result == GST_FLOW_NOT_LINKED || result < GST_FLOW_EOS) {
+      GST_ELEMENT_FLOW_ERROR (jitterbuffer, result);
     }
     return;
   }

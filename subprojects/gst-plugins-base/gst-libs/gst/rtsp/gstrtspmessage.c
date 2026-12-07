@@ -65,6 +65,25 @@ typedef struct _RTSPKeyValue
   gchar *value;
   gchar *custom_key;            /* custom header string (field is INVALID then) */
 } RTSPKeyValue;
+static void
+runtime_header_value_free(gchar *value)
+{
+  if (value) {gsize length=strlen(value); volatile guint8 *p=(volatile guint8 *)value; while(length--) *p++=0;}
+  g_free(value);
+}
+
+
+gboolean
+gst_rtsp_message_header_at (const GstRTSPMessage *msg, guint index,
+    const gchar **name, const gchar **value)
+{
+  if (!msg || !msg->hdr_fields || index >= msg->hdr_fields->len || !name || !value)
+    return FALSE;
+  const RTSPKeyValue *entry = &g_array_index (msg->hdr_fields, RTSPKeyValue, index);
+  *name = entry->custom_key ? entry->custom_key : gst_rtsp_header_as_text (entry->field);
+  *value = entry->value;
+  return TRUE;
+}
 
 static void
 key_value_foreach (GArray * array, GFunc func, gpointer user_data)
@@ -501,7 +520,7 @@ gst_rtsp_message_unset (GstRTSPMessage * msg)
     for (i = 0; i < msg->hdr_fields->len; i++) {
       RTSPKeyValue *keyval = &g_array_index (msg->hdr_fields, RTSPKeyValue, i);
 
-      g_free (keyval->value);
+      runtime_header_value_free (keyval->value);
       g_free (keyval->custom_key);
     }
     g_array_free (msg->hdr_fields, TRUE);
@@ -672,7 +691,7 @@ gst_rtsp_message_remove_header (GstRTSPMessage * msg, GstRTSPHeaderField field,
     RTSPKeyValue *key_value = &g_array_index (msg->hdr_fields, RTSPKeyValue, i);
 
     if (key_value->field == field && (indx == -1 || cnt++ == indx)) {
-      g_free (key_value->value);
+      runtime_header_value_free (key_value->value);
       g_array_remove_index (msg->hdr_fields, i);
       res = GST_RTSP_OK;
       if (indx != -1)
@@ -852,7 +871,7 @@ gst_rtsp_message_remove_header_by_name (GstRTSPMessage * msg,
       break;
 
     kv = &g_array_index (msg->hdr_fields, RTSPKeyValue, pos);
-    g_free (kv->value);
+    runtime_header_value_free (kv->value);
     g_free (kv->custom_key);
     g_array_remove_index (msg->hdr_fields, pos);
     res = GST_RTSP_OK;
@@ -1579,3 +1598,32 @@ gst_rtsp_auth_credentials_free (GstRTSPAuthCredential ** credentials)
 G_DEFINE_BOXED_TYPE (GstRTSPAuthCredential, gst_rtsp_auth_credential,
     (GBoxedCopyFunc) gst_rtsp_auth_credential_copy,
     (GBoxedFreeFunc) gst_rtsp_auth_credential_free);
+
+
+gboolean
+gst_rtsp_message_is_safe_to_serialize (const GstRTSPMessage *msg)
+{
+  const gchar *line = NULL;
+  if (!msg) return FALSE;
+  if (msg->type == GST_RTSP_MESSAGE_REQUEST)
+    line = msg->type_data.request.uri;
+  else if (msg->type == GST_RTSP_MESSAGE_RESPONSE)
+    line = msg->type_data.response.reason;
+  else if (msg->type == GST_RTSP_MESSAGE_DATA)
+    return msg->body_size <= G_MAXUINT16;
+  else
+    return FALSE;
+  if (!line || strchr (line, '\r') || strchr (line, '\n')) return FALSE;
+  if (msg->hdr_fields) {
+    for (guint i = 0; i < msg->hdr_fields->len; i++) {
+      const RTSPKeyValue *kv = &g_array_index (msg->hdr_fields, RTSPKeyValue, i);
+      if (!kv->value || strchr (kv->value, '\r') || strchr (kv->value, '\n')) return FALSE;
+      if (kv->custom_key) {
+        if (!kv->custom_key[0]) return FALSE;
+        for (const guchar *p = (const guchar *) kv->custom_key; *p; p++)
+          if (!g_ascii_isalnum (*p) && !strchr ("!#$%&'*+-.^_`|~", *p)) return FALSE;
+      }
+    }
+  }
+  return TRUE;
+}
