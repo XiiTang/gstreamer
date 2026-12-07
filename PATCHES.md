@@ -794,3 +794,42 @@ GStreamer 1.28.8 carries upstream MR !12389 (`cd9b775098`, `bf4c2760d1`,
 `d395106ced`), so the three backported commits drop out of the 1.28.9
 rebuild. `runtime/tests/depay_extensions.c` stays in
 `runtime/tests/full_native.py` and now checks the release code.
+
+## Upstream rtpsession checks these patches change
+
+Upstream's gst-check suite `elements_rtpsession` fails 8 of its 125 checks on
+this branch. Two patches cause all 8, and both are intended.
+
+- **Negotiated profile is kept** ([Shared RTP session and SRTP
+  state](runtime/README.md#shared-rtp-session-and-srtp-state)). Upstream's
+  `rtp_session_request_early_rtcp` switches the session to AVPF whenever
+  anything requests early RTCP. The fork keeps the negotiated profile: an
+  AVP or SAVP session sends feedback only in a regular report already due
+  within the request's delay. Upstream's checks never set `rtp-profile` and
+  rely on that switch, so 7 fail. Five time out waiting for RTCP that is never
+  sent: `test_request_pli`, `test_request_fir_after_pli_in_caps`,
+  `test_request_nack`, `test_request_late_nack` and
+  `test_twcc_recv_late_packet_fb_pkt_count_wrap`. Three expect 3 packets in a
+  compound RTCP and find 2: `test_on_sending_nacks`,
+  `test_request_nack_packing` and `test_request_nack_surplus`.
+- **TWCC feedback is capped at 32 reports** ([Bound native media
+  retention](#bound-native-media-retention)). Upstream queues every TWCC
+  feedback buffer until it is sent. The fork drops the oldest above 32.
+  `test_twcc_recv_late_packet_fb_pkt_count_wrap` queues feedback for 257 marked
+  packets before reading any. With the profile switch restored it still times
+  out, because the feedback it waits for has been dropped.
+
+Evidence, all on Linux with the same session environment:
+
+- Upstream tag 1.28.9 (`3ced45da`): all 125 checks pass (Boundless pool run
+  `rt-e2876f30`).
+- This branch: the 8 checks above fail.
+- This branch with only the profile hunk reverted: only
+  `test_twcc_recv_late_packet_fb_pkt_count_wrap` still fails.
+- This branch with both the profile hunk and the TWCC cap reverted: all 125
+  pass (`rt-c4e3a22d`).
+
+In an AddressSanitizer build of this branch (`rt-241276b7`), the
+`elements_rtpsession` suite exceeded meson's 180-second suite timeout and was
+killed. The other three suites passed in that run: `elements_rtph264`,
+`elements_rtph265` and `elements_rtpjitterbuffer`.
