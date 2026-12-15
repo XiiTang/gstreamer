@@ -143,20 +143,22 @@ fn assert_feedback_for_each_format(feedback: Vec<String>) {
     let body = feedback_description(&feedback);
     let description = Description::parse(body.as_bytes()).unwrap();
     assert_eq!(description.media.len(), 4);
-    let keys = feedback
+    let mut keys = feedback
         .iter()
         .map(|value| format!("rtcp-fb-{value}"))
         .collect::<Vec<_>>();
+    keys.sort_unstable();
     for media in &description.media {
         assert_eq!(media.formats.len(), 32);
         for (index, format) in media.formats.iter().enumerate() {
             assert_eq!(format.name, (index + 96).to_string());
-            let parameters = format
+            let mut parameters = format
                 .parameters
                 .iter()
                 .filter(|(name, _)| name.starts_with("rtcp-fb-"))
                 .collect::<Vec<_>>();
             assert_eq!(parameters.len(), keys.len());
+            parameters.sort_unstable_by_key(|(name, _)| name);
             for ((name, value), expected) in parameters.into_iter().zip(&keys) {
                 assert_eq!(name, expected);
                 assert_eq!(value, &Parameter::Boolean(true));
