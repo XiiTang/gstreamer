@@ -232,14 +232,15 @@ configuration handoff. Local timer passage never asserts remote session expiry.
 
 ## Ending an RTP session's input (Boundless #453)
 
-`end_input(port)` ends one input port: what that port already accepted keeps
-flowing through `rtpsession`, the jitterbuffer and any decoder, followed by
-end-of-stream. `output_ended(port)` is true once that EOS reached the output
-port's appsink and every sample before it was read. A Runtime whose receive
-socket fails ends the receive port, reads it until `output_ended`, and only
-then reports the failure. The jitterbuffer still releases a packet waiting for
-its first deadline at that deadline, so the drain takes at most the declared
-latency. Regression: `runtime/tests/rtp_session.c` (end-of-input drain).
+Call `end_input(port)` to drain an input explicitly. Buffered packets continue
+through the session before end-of-stream. A packet in the jitterbuffer can
+still wait for its first deadline. Read until `output_ended(port)` reports
+that the output has reached end-of-stream and its samples have been read.
+The drain test in `runtime/tests/rtp_session.c` exercises this sequence.
+
+On RTP or RTCP receive failure, Boundless reports the failure after events
+already accepted for delivery. It skips the native drain, so packets still
+buffered in the session can be discarded.
 
 ## Typed RTP session statistics (2026-10-10)
 
