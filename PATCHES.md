@@ -1,5 +1,13 @@
 # Boundless patches
 
+## Distinguish RTSP preparation expiry from a pending reply
+
+Stock 1.28.9 has no per-session maintenance scheduler. The private scheduler
+exposes dispatch to Boundless rtsp/worker.rs for EOF attribution and reports
+its original allowance to rtsp/keepalive.rs when preparation expires.
+Cancellation still disables future sends and the admitted deadline is unchanged.
+The keepalive clock tests check both sides of dispatch and subsequent CSeq.
+
 ## Report RTSP keepalive configuration refusals
 
 Upstream's RTSP connection has no per-Session operation for changing its

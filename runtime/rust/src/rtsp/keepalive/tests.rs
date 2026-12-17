@@ -309,6 +309,7 @@ fn selected_supply_obeys_cancellation_replacement_and_original_deadline() {
                 })
                 .unwrap();
             let due = due.unwrap();
+            assert!(!native.keepalive_dispatched());
             if mode == "replace" {
                 native
                     .configure_keepalive("s", Some(configuration()))
@@ -356,6 +357,7 @@ fn selected_supply_obeys_cancellation_replacement_and_original_deadline() {
                 .unwrap();
             if mode == "admitted_timeout" {
                 finish_write(&mut native, event);
+                assert!(native.keepalive_dispatched());
                 let sent = request(&mut peer);
                 cancel.cancel();
                 *clock.lock().unwrap() = due.deadline;
@@ -371,8 +373,19 @@ fn selected_supply_obeys_cancellation_replacement_and_original_deadline() {
             } else {
                 let event = event.unwrap();
                 assert_eq!(event.sequence, None);
-                assert!(matches!(event.kind, KeepaliveEventKind::Rejected { error }
-                    if error == if matches!(mode, "pre_timeout" | "expiry_wins") { Error::TIMEOUT } else { Error::AUTHENTICATION }));
+                if matches!(mode, "pre_timeout" | "expiry_wins") {
+                    assert!(
+                        matches!(event.kind, KeepaliveEventKind::PreparationExpired { allowance }
+                        if allowance == configuration().response_timeout)
+                    );
+                } else {
+                    assert!(matches!(
+                        event.kind,
+                        KeepaliveEventKind::Rejected {
+                            error: Error::AUTHENTICATION
+                        }
+                    ));
+                }
             }
             assert!(due.is_cancelled());
             assert_eq!(native.state("s", URI).unwrap(), Some(TrackState::Ready));

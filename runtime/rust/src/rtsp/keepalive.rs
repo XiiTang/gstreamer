@@ -93,6 +93,7 @@ pub enum KeepaliveEventKind {
     Sent,
     Response { status: i32 },
     Rejected { error: Error },
+    PreparationExpired { allowance: Duration },
     SessionEnded,
 }
 #[derive(Clone, Debug)]
@@ -213,6 +214,13 @@ impl Rtsp {
             pending_sequence: pending.map(|p| p.dispatch.sequence),
             writing: pending.is_some_and(|p| p.writing),
         })
+    }
+    /// A selected cycle alone does not make a reply due at EOF.
+    pub fn keepalive_dispatched(&self) -> bool {
+        self.keepalives
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.dispatch.may_have_been_sent)
     }
     /// A request the owner sends itself is due, being written or awaiting its
     /// response: the caller's own requests wait.
@@ -532,7 +540,14 @@ impl State {
             });
         }
         if self.now() >= due.deadline {
-            return Some(self.reject_selected(Error::TIMEOUT));
+            let allowance = self.schedules[due.session()].options.response_timeout;
+            let due = self.selected.take().unwrap();
+            due.cancel.cancel();
+            return Some(KeepaliveEvent {
+                session: due.session,
+                sequence: None,
+                kind: KeepaliveEventKind::PreparationExpired { allowance },
+            });
         }
         None
     }
