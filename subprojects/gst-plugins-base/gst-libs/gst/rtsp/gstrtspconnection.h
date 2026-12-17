@@ -431,6 +431,8 @@ int gst_rtsp_connection_receive_step (GstRTSPConnection *conn, GstRTSPMessage *m
 
 /* Native single-message admission/progress: 1 means occupied or pending. */
 GST_RTSP_API
+int gst_rtsp_connection_check_response (GstRTSPConnection *conn, GstRTSPMessage *message);
+GST_RTSP_API
 int gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *message);
 GST_RTSP_API
 int gst_rtsp_connection_write_step (GstRTSPConnection *conn);

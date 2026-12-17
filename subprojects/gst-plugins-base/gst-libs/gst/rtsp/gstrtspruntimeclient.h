@@ -98,6 +98,8 @@ GST_RTSP_API GstRTSPResult gst_rtsp_runtime_client_take_response (GstRTSPRuntime
                                                                   GstRTSPMessage *message);
 GST_RTSP_API guint32 gst_rtsp_runtime_client_next_cseq (GstRTSPRuntimeClient *client);
 GST_RTSP_API gboolean gst_rtsp_runtime_setup_viable (GstRTSPMessage *request, GstRTSPVersion version);
+GST_RTSP_API gboolean gst_rtsp_runtime_client_has_sessions (GstRTSPRuntimeClient *client);
+GST_RTSP_API int gst_rtsp_runtime_client_check_response (GstRTSPRuntimeClient *client, GstRTSPMessage *response);
 GST_RTSP_API int gst_rtsp_runtime_client_request_admission (GstRTSPRuntimeClient *client);
 GST_RTSP_API gboolean gst_rtsp_runtime_client_request_ready (GstRTSPRuntimeClient *client);
 GST_RTSP_API gboolean gst_rtsp_runtime_client_session_active (GstRTSPRuntimeClient *client,

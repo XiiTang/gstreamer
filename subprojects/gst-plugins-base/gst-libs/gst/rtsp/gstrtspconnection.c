@@ -2179,11 +2179,11 @@ serialize_message (GstRTSPConnection * conn, GstRTSPMessage * message,
 
 /* One owned serialization at a time. Admission and progress are separate so
  * partial writes cannot prevent the owner from servicing inbound control/data. */
-int
-gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *message)
+static int
+prepare_write (GstRTSPConnection *conn, GstRTSPMessage *message, gboolean check)
 {
   g_return_val_if_fail (conn && conn->runtime_io && message, GST_RTSP_EINVAL);
-  if (conn->runtime_writer) return 1;
+  if (!check && conn->runtime_writer) return 1;
   gboolean data = message->type == GST_RTSP_MESSAGE_DATA;
   guint body_maximum = data ? G_MAXUINT16 : conn->content_length_limit;
   guint capture_maximum = data ? G_MAXUINT16 + 4u : conn->capture_limit;
@@ -2202,6 +2202,11 @@ gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *messag
     gst_rtsp_serialized_message_clear (writer); g_free (writer);
     return GST_RTSP_ENOMEM;
   }
+  if (check) {
+    gst_rtsp_serialized_message_clear (writer);
+    g_free (writer);
+    return GST_RTSP_OK;
+  }
   if (writer->body_data) writer->body_data = g_memdup2 (writer->body_data, writer->body_data_size);
   if (writer->body_buffer) {
     writer->body_data = g_malloc (body_size);
@@ -2213,6 +2218,19 @@ gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *messag
   conn->runtime_writer = writer;
   conn->written_bytes = 0;
   return GST_RTSP_OK;
+}
+
+int
+gst_rtsp_connection_check_response (GstRTSPConnection *conn, GstRTSPMessage *message)
+{
+  g_return_val_if_fail (message && message->type == GST_RTSP_MESSAGE_RESPONSE, GST_RTSP_EINVAL);
+  return prepare_write (conn, message, TRUE);
+}
+
+int
+gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *message)
+{
+  return prepare_write (conn, message, FALSE);
 }
 /* Absolute stream boundary of the serialization already admitted by
  * write_begin. The outer transport can install its reply before write_step. */

@@ -1,5 +1,15 @@
 # Boundless patches
 
+## RTSP retirement and response preparation
+
+Boundless rtsp/worker.rs retires inbound 2.0 TEARDOWN by target and ID
+without interpreting timeout. REDIRECT retires the named session or the
+whole connection immediately. The private incremental serializer also checks
+a response before selection without taking the writer. Upstream 1.28.9 lacks
+these adapter operations. Remove them when native support replaces them.
+Run preview_does_not_replace_the_writer_and_redirect_ends_pending_setup in
+runtime/rust/tests/rtsp.rs and the Boundless scoped server retirement tests.
+
 ## RTSP preparation and admission
 
 Boundless rtsp/worker.rs checks SETUP before credential selection and

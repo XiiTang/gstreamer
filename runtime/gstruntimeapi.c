@@ -131,10 +131,12 @@ gst_runtime_rtsp_request_begin (GstRuntimeRtsp *client, const char *method, cons
                        TRUE);
 }
 
+typedef enum { SEND_BLOCKING, BEGIN_WRITE, CHECK_RESPONSE } ResponseMode;
+
 static int
 respond_mode (GstRuntimeRtsp *client, int status, const char *reason,
               const GstRuntimeHeader *headers, gsize count, const guint8 *body, gsize length,
-              gint64 timeout, gboolean incremental)
+              gint64 timeout, ResponseMode mode)
 {
   if (status < 100 || status > 999)
     return GST_RTSP_EINVAL;
@@ -144,7 +146,8 @@ respond_mode (GstRuntimeRtsp *client, int status, const char *reason,
   if (result == GST_RTSP_OK)
     result = fields (&message, headers, count, body, length);
   if (result == GST_RTSP_OK)
-    result = incremental ? gst_rtsp_runtime_client_respond_begin (client->client, &message)
+    result = mode == CHECK_RESPONSE ? gst_rtsp_runtime_client_check_response (client->client, &message)
+             : mode == BEGIN_WRITE ? gst_rtsp_runtime_client_respond_begin (client->client, &message)
                          : gst_rtsp_runtime_client_respond (client->client, &message, timeout);
   gst_rtsp_message_unset (&message);
   return result;
@@ -155,14 +158,27 @@ gst_runtime_rtsp_respond (GstRuntimeRtsp *client, int status, const char *reason
                           const GstRuntimeHeader *headers, gsize count, const guint8 *body,
                           gsize length, gint64 timeout)
 {
-  return respond_mode (client, status, reason, headers, count, body, length, timeout, FALSE);
+  return respond_mode (client, status, reason, headers, count, body, length, timeout, SEND_BLOCKING);
 }
 int
 gst_runtime_rtsp_respond_begin (GstRuntimeRtsp *client, int status, const char *reason,
                                 const GstRuntimeHeader *headers, gsize count, const guint8 *body,
                                 gsize length)
 {
-  return respond_mode (client, status, reason, headers, count, body, length, 0, TRUE);
+  return respond_mode (client, status, reason, headers, count, body, length, 0, BEGIN_WRITE);
+}
+int
+gst_runtime_rtsp_has_sessions (GstRuntimeRtsp *client)
+{
+  return gst_rtsp_runtime_client_has_sessions (client->client);
+}
+
+int
+gst_runtime_rtsp_check_response (GstRuntimeRtsp *client, int status, const char *reason,
+                                const GstRuntimeHeader *headers, gsize count, const guint8 *body,
+                                gsize length)
+{
+  return respond_mode (client, status, reason, headers, count, body, length, 0, CHECK_RESPONSE);
 }
 guint64
 gst_runtime_rtsp_write_boundary (const GstRuntimeRtsp *client)

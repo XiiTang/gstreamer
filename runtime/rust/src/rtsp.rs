@@ -496,6 +496,33 @@ impl Rtsp {
         })();
         (result, dispatch)
     }
+    /// Whether any sibling survives a peer retirement.
+    pub fn has_sessions(&self) -> bool {
+        unsafe { ffi::gst_runtime_rtsp_has_sessions(self.inner.0.as_ptr()) != 0 }
+    }
+
+    pub fn check_response(
+        &mut self,
+        status: u16,
+        reason: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<(), Error> {
+        let reason = text(reason)?;
+        let headers = Headers::new(headers)?;
+        Error::check(unsafe {
+            ffi::gst_runtime_rtsp_check_response(
+                self.inner.0.as_ptr(),
+                status.into(),
+                reason.as_ptr(),
+                headers.values.as_ptr(),
+                headers.values.len(),
+                body.as_ptr(),
+                body.len(),
+            )
+        })
+    }
+
     pub fn respond_begin(
         &mut self,
         status: u16,

@@ -88,6 +88,15 @@ unsafe extern "C" {
         sequence: *mut u32,
         dispatch: *mut c_int,
     ) -> c_int;
+    pub fn gst_runtime_rtsp_check_response(
+        client: *mut c_void,
+        status: c_int,
+        reason: *const c_char,
+        headers: *const Header,
+        count: usize,
+        body: *const u8,
+        length: usize,
+    ) -> c_int;
     pub fn gst_runtime_rtsp_respond_begin(
         client: *mut c_void,
         status: c_int,
@@ -116,6 +125,7 @@ unsafe extern "C" {
         view: *mut TransportView,
     ) -> c_int;
     pub fn gst_runtime_rtsp_session_id(client: *mut c_void, id: *const c_char) -> c_int;
+    pub fn gst_runtime_rtsp_has_sessions(client: *mut c_void) -> c_int;
     pub fn gst_runtime_rtsp_termination(client: *mut c_void, sequence: *mut u32) -> *const c_char;
     pub fn gst_runtime_rtsp_next_cseq(client: *mut c_void) -> u32;
     pub fn gst_runtime_rtsp_new(

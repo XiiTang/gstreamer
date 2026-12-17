@@ -158,7 +158,7 @@ gst_rtsp_runtime_session_id (GstRTSPVersion version, const gchar *id)
   return TRUE;
 }
 static gchar *
-session_header (GstRTSPVersion version, GstRTSPMessage *message, guint64 *timeout_seconds, gboolean *explicit_timeout)
+session_header (GstRTSPVersion version, GstRTSPMessage *message, gboolean retirement, guint64 *timeout_seconds, gboolean *explicit_timeout)
 {
   gchar *value = NULL;
   if (timeout_seconds)
@@ -172,7 +172,7 @@ session_header (GstRTSPVersion version, GstRTSPMessage *message, guint64 *timeou
   gchar **parts = g_strsplit (value, ";", 2);
   gchar *id = g_strstrip (parts[0]);
   gboolean valid = gst_rtsp_runtime_session_id (version, id);
-  if (valid && parts[1])
+  if (valid && parts[1] && !retirement)
     {
       /* RFC 2326 12.37 / RFC 7826 10.5: timeout is response-only. */
       gchar *parameter = g_strstrip (parts[1]);
@@ -409,7 +409,7 @@ request_mode (GstRTSPRuntimeClient *client, GstRTSPMessage *request, gint64 time
   if (gst_rtsp_message_get_header (request, GST_RTSP_HDR_CSEQ, NULL, 0) == GST_RTSP_OK
       || gst_rtsp_message_get_header (request, GST_RTSP_HDR_CONTENT_LENGTH, NULL, 0) == GST_RTSP_OK)
     return GST_RTSP_EINVAL;
-  gchar *id = session_header (client->version, request, NULL, NULL);
+  gchar *id = session_header (client->version, request, FALSE, NULL, NULL);
   RuntimeSession *session = lookup (client, id);
   if ((id && !session)
       || (!id
@@ -498,6 +498,12 @@ gst_rtsp_runtime_client_write_step (GstRTSPRuntimeClient *client)
   return result;
 }
 int
+gst_rtsp_runtime_client_check_response (GstRTSPRuntimeClient *client, GstRTSPMessage *response)
+{
+  return gst_rtsp_connection_check_response (client->connection, response);
+}
+
+int
 gst_rtsp_runtime_client_respond_begin (GstRTSPRuntimeClient *client, GstRTSPMessage *response)
 {
   g_return_val_if_fail (client && response, GST_RTSP_EINVAL);
@@ -546,13 +552,16 @@ gst_rtsp_runtime_client_send_data_begin (GstRTSPRuntimeClient *client, guint8 ch
   return result;
 }
 static GstRTSPResult take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message);
-/* A peer TEARDOWN takes effect on receipt, independently of delivery
+/* A peer TEARDOWN or REDIRECT takes effect on receipt, independently of delivery
  * of the request to the application. */
 static void
 terminate (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
 {
   const gchar *uri = message->type_data.request.uri;
-  gboolean all = !strcmp (uri, "*");
+  gboolean redirect = message->type_data.request.method == GST_RTSP_REDIRECT;
+  gboolean all = redirect
+      ? gst_rtsp_message_get_header (message, GST_RTSP_HDR_SESSION, NULL, 0) != GST_RTSP_OK
+      : !strcmp (uri, "*");
   if (all)
     {
       if (gst_rtsp_message_get_header (message, GST_RTSP_HDR_SESSION, NULL, 0) == GST_RTSP_OK)
@@ -563,9 +572,9 @@ terminate (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
     }
   else
     {
-      gchar *id = session_header (client->version, message, NULL, NULL);
+      gchar *id = session_header (client->version, message, TRUE, NULL, NULL);
       RuntimeSession *session = lookup (client, id);
-      if (!session || !gst_rtsp_runtime_same_control (uri, session->aggregate))
+      if (!session || (!redirect && !gst_rtsp_runtime_same_control (uri, session->aggregate)))
         {
           g_free (id);
           return;
@@ -579,6 +588,12 @@ terminate (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
       client->terminated_cseq = client->cseq;
       pending_clear (client);
     }
+}
+
+gboolean
+gst_rtsp_runtime_client_has_sessions (GstRTSPRuntimeClient *client)
+{
+  return g_hash_table_size (client->sessions) != 0;
 }
 
 const gchar *
@@ -602,7 +617,8 @@ receive_result (GstRTSPRuntimeClient *client, GstRTSPMessage *message, GstRTSPRe
       g_clear_pointer (&client->termination, g_free);
       client->terminated_cseq = 0;
       if (client->version == GST_RTSP_VERSION_2_0
-          && message->type_data.request.method == GST_RTSP_TEARDOWN)
+          && (message->type_data.request.method == GST_RTSP_TEARDOWN
+              || message->type_data.request.method == GST_RTSP_REDIRECT))
         terminate (client, message);
       return GST_RTSP_OK;
     }
@@ -653,7 +669,7 @@ take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
     {
       guint64 timeout_seconds;
       gboolean timeout_explicit;
-      gchar *id = session_header (client->version, message, &timeout_seconds, &timeout_explicit);
+      gchar *id = session_header (client->version, message, FALSE, &timeout_seconds, &timeout_explicit);
       gboolean v2 = client->version == GST_RTSP_VERSION_2_0;
       if ((client->method == GST_RTSP_SETUP && !id)
           || (v2 && client->session && !id && client->method != GST_RTSP_TEARDOWN)

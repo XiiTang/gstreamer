@@ -815,3 +815,29 @@ fn busy_admission_does_not_acquire_an_extra_generation() {
         assert_eq!(reads.load(Ordering::SeqCst), 1, "basic={basic}");
     }
 }
+
+#[test]
+fn preview_does_not_replace_the_writer_and_redirect_ends_pending_setup() {
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
+    let fields = [
+        ("Accept-Ranges", "npt"),
+        ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+    ];
+    assert!(client.request_begin("SETUP", URI, &fields, &[]).0.unwrap());
+    let boundary = client.write_boundary();
+    let headers = [("CSeq", "9")];
+    client.check_response(200, "OK", &headers, b"data").unwrap();
+    assert!(
+        client
+            .check_response(200, "OK", &headers, &[1; 4097])
+            .is_err()
+    );
+    assert_eq!(boundary, client.write_boundary());
+    assert!(client.write_step().0.unwrap());
+    assert!(request(&mut peer).starts_with(b"SETUP "));
+    peer.write_all(format!("REDIRECT {URI} RTSP/2.0\r\nCSeq: 9\r\nTerminate-Reason: Server-Admin\r\nLocation: rtsp://elsewhere.invalid/\r\n\r\n").as_bytes()).unwrap();
+    let (result, message) = client.receive(SECOND);
+    result.unwrap();
+    assert_eq!(message.termination, Some(1));
+}
