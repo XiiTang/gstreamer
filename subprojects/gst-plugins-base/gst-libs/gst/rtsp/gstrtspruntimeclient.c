@@ -255,6 +255,11 @@ setup_offers (GstRTSPMessage *request, GstRTSPVersion version)
       const gchar *start = field;
       for (const gchar *p = start;; p++)
         {
+          if (quoted && *p == '\\' && p[1])
+            {
+              p++;
+              continue;
+            }
           if (*p == '"')
             quoted = !quoted;
           if (!*p || (!quoted && *p == ','))
@@ -262,15 +267,14 @@ setup_offers (GstRTSPMessage *request, GstRTSPVersion version)
               gchar *value = g_strndup (start, p - start);
               GstRTSPTransport *offer;
               gst_rtsp_transport_new (&offer);
-              g_ptr_array_add (offers, offer);
               GstRTSPResult parsed = gst_rtsp_transport_parse_version (value, version, offer);
               g_free (value);
               /* Send the complete offer. Only alternatives we can install
                * participate in selection after the peer has chosen. */
-              if (parsed == GST_RTSP_ENOTIMPL || parsed == GST_RTSP_ERROR)
-                g_ptr_array_remove_index (offers, offers->len - 1);
-              else if (parsed != GST_RTSP_OK)
-                goto invalid;
+              if (parsed == GST_RTSP_OK)
+                g_ptr_array_add (offers, offer);
+              else
+                gst_rtsp_transport_free (offer);
               if (!*p)
                 break;
               start = p + 1;
@@ -279,7 +283,6 @@ setup_offers (GstRTSPMessage *request, GstRTSPVersion version)
     }
   if (offers->len)
     return offers;
-invalid:
   g_ptr_array_unref (offers);
   return NULL;
 }

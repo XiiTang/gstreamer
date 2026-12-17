@@ -125,11 +125,16 @@ fn setup_requires_one_complete_offer_before_installation() {
                 .is_err()
         );
     }
-    let mut peer = Peer::new(Version::V2);
-    let alternatives =
-        format!(r#"RTP/AVP/TCP;unicast;dest_addr=":9"/":9";setup=active;connection=new, {TCP}"#);
-    peer.setup(TRACK, None, &alternatives, ID, TCP).unwrap();
-    assert_eq!(peer.state(TRACK), Some(TrackState::Ready));
+    for unsupported in [
+        r#"RTP/AVP/TCP;unicast;dest_addr=":9"/":9";setup=active;connection=new"#,
+        "X-CAMERA;unicast",
+        r#"RTP/AVP;unicast;x-note="a\"b""#,
+    ] {
+        let mut peer = Peer::new(Version::V2);
+        let alternatives = format!("{unsupported}, {TCP}");
+        peer.setup(TRACK, None, &alternatives, ID, TCP).unwrap();
+        assert_eq!(peer.state(TRACK), Some(TrackState::Ready));
+    }
     for (offer, selection) in [
         (TCP, UDP),
         (UDP, "RTP/AVP/UDP;unicast;dest_addr=\":8000\";rtcp-mux"),

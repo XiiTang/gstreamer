@@ -474,6 +474,13 @@ fn last_cseq_preserves_the_challenge_and_stops_new_writes() {
 
 #[test]
 fn peer_teardown_leaves_the_partial_frame_on_its_original_deadline() {
+    for retry in [false, true] {
+        for wildcard in [false, true] {
+            teardown_during_write(retry, wildcard);
+        }
+    }
+}
+fn teardown_during_write(retry: bool, wildcard: bool) {
     use std::os::fd::AsRawFd;
     let (client, peer) = UnixStream::pair().unwrap();
     let size: libc::c_int = 4096;
@@ -496,32 +503,69 @@ fn peer_teardown_leaves_the_partial_frame_on_its_original_deadline() {
         clock,
         ..
     } = connected_pair(Version::V2, "2.0", 1, client, peer);
-    let options = Keepalive {
-        uri: format!("{URI}/{}", "a".repeat(60000)),
-        ..configuration()
-    };
+    let mut options = configuration();
+    if !retry {
+        options.uri = format!("{URI}/{}", "a".repeat(60000));
+    }
     let timeout = options.response_timeout;
     let _cycle = native.configure_keepalive("s", Some(options)).unwrap();
     *clock.lock().unwrap() += Duration::from_secs(1);
-    assert!(
-        native
-            .maintain(|_| Some(Ok(credential("scheduled"))))
-            .unwrap()
-            .is_none()
-    );
+    let scheduled = if retry {
+        "u".repeat(32000)
+    } else {
+        "scheduled".to_owned()
+    };
+    let first = native
+        .maintain(|_| Some(Ok(credential(&scheduled))))
+        .unwrap();
+    if retry {
+        finish_write(&mut native, first);
+        let sent = request(&mut peer);
+        assert_eq!(sequence(&sent), "2");
+        assert!(!sent.contains("Authorization"));
+        *clock.lock().unwrap() += timeout / 4;
+        peer.write_all(b"RTSP/2.0 401 Unauthorized\r\nCSeq: 2\r\nWWW-Authenticate: Digest realm=\"camera\",nonce=\"one\",algorithm=SHA-256,qop=\"auth\"\r\n\r\n").unwrap();
+        let (result, challenge) = native.receive_step();
+        assert!(result.unwrap());
+        assert_eq!(challenge.authentication.unwrap().answered_by, Some(3));
+        assert!(
+            native
+                .maintain(|_| panic!("already admitted"))
+                .unwrap()
+                .is_none()
+        );
+    } else {
+        assert!(first.is_none());
+    }
     assert!(native.maintenance_writing());
     let mut start = [0; 13];
     peer.read_exact(&mut start).unwrap();
     assert_eq!(&start, b"GET_PARAMETER");
-    *clock.lock().unwrap() += timeout / 2;
+    if retry {
+        let mut prefix = [0; 256];
+        peer.read_exact(&mut prefix).unwrap();
+        let text = std::str::from_utf8(&prefix).unwrap();
+        assert!(text.contains("CSeq: 3\r\n"));
+        assert!(text.contains("Authorization: Digest"));
+        *clock.lock().unwrap() += timeout / 4;
+    } else {
+        *clock.lock().unwrap() += timeout / 2;
+    }
     peer.write_all(b"TEARDOWN RTSP://LOCALHOST/Media RTSP/2.0\r\nCSeq: 6\r\nSession: s\r\nTerminate-Reason: Session-Timeout\r\n\r\n").unwrap();
-    let (result, other) = native.receive(BUDGET);
-    result.unwrap();
+    let (result, other) = native.receive_step();
+    assert!(result.unwrap());
     assert_eq!(other.termination, None);
-    peer.write_all(b"TEARDOWN RTSP://LOCALHOST/media RTSP/2.0\r\nCSeq: 7\r\nSession: s\r\nTerminate-Reason: Session-Timeout\r\n\r\n").unwrap();
-    let (result, end) = native.receive(BUDGET);
-    result.unwrap();
-    assert_eq!(end.termination, Some(2));
+    if wildcard {
+        peer.write_all(
+            b"TEARDOWN * RTSP/2.0\r\nCSeq: 7\r\nTerminate-Reason: Session-Timeout\r\n\r\n",
+        )
+        .unwrap();
+    } else {
+        peer.write_all(b"TEARDOWN RTSP://LOCALHOST/media RTSP/2.0\r\nCSeq: 7\r\nSession: s\r\nTerminate-Reason: Session-Timeout\r\n\r\n").unwrap();
+    }
+    let (result, end) = native.receive_step();
+    assert!(result.unwrap());
+    assert_eq!(end.termination, Some(if retry { 3 } else { 2 }));
     assert!(native.maintenance_writing());
     assert!(!native.keepalive_dispatched());
     *clock.lock().unwrap() += timeout / 2;

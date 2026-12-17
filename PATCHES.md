@@ -1,5 +1,16 @@
 # Boundless patches
 
+## RTSP retry retirement and independent offers
+
+Boundless rtsp/worker.rs needs the private keepalive deadline through
+a partially written Digest retry. Stock 1.28.9 has no such scheduler.
+Retirement transfers the retry to the existing drain, retaining its
+cutoff and I/O invalidation. The keepalive partial-frame test reads
+retry bytes before both named and wildcard TEARDOWN. The private SETUP
+selector skips unrecognized alternatives independently, respecting
+quoted pairs. rtsp_state checks the complete list on wire and Ready
+after selection. No change to the stock transport parser.
+
 ## RTSP retirement and offer selection
 
 The private client uses the SDP control comparison for incoming TEARDOWN

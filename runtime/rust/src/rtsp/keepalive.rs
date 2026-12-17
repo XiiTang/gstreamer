@@ -285,7 +285,7 @@ impl Rtsp {
     }
 }
 impl State {
-    pub(super) fn terminate(&mut self, scope: &str) {
+    pub(super) fn terminate(&mut self, scope: &str, retry_writing: Option<&mut bool>) {
         let ends = |session: &str| scope == "*" || scope == session;
         self.schedules.retain(|key, schedule| {
             if ends(key) {
@@ -304,7 +304,10 @@ impl State {
         }
         if self.pending.as_ref().is_some_and(|p| ends(&p.session)) {
             let pending = self.pending.take().unwrap();
-            if pending.writing {
+            // Only one client exchange is outstanding. If its Digest answer
+            // is in the writer, transfer that frame to the same bounded
+            // drain as the original request. answer_step must leave it alone.
+            if pending.writing || retry_writing.is_some_and(std::mem::take) {
                 self.draining = Some((pending.deadline, pending.dispatch));
             }
         }

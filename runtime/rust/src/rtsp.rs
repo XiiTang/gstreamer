@@ -275,7 +275,8 @@ impl Rtsp {
                 let scope = unsafe { CStr::from_ptr(scope) }
                     .to_str()
                     .expect("ASCII session identifier");
-                self.keepalives.terminate(scope);
+                self.keepalives
+                    .terminate(scope, self.authentication.as_mut().map(|a| &mut a.writing));
                 if let Some(auth) = self.authentication.as_mut() {
                     sequence = auth.terminate(scope, sequence);
                 }
