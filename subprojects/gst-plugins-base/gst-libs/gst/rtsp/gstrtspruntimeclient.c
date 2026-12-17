@@ -295,7 +295,11 @@ offered (GPtrArray *offers, GstRTSPTransport *selected)
       GstRTSPTransport *offer = g_ptr_array_index (offers, i);
       if (offer->trans == selected->trans && offer->profile == selected->profile
           && offer->lower_transport == selected->lower_transport
-          && offer->mode_play == selected->mode_play && offer->mode_record == selected->mode_record
+          /* MediaMTX accepts RECORD in 1.0 without echoing the mode.
+           * The parser's default PLAY is not an explicit selection. */
+          && (!gst_rtsp_transport_has_mode (selected)
+              || (offer->mode_play == selected->mode_play
+                  && offer->mode_record == selected->mode_record))
           && offer->rtcp_mux == selected->rtcp_mux
           && (offer->interleaved.min >= 0) == (selected->interleaved.min >= 0))
         return TRUE;

@@ -89,6 +89,19 @@ impl Peer {
     }
 }
 #[test]
+fn record_setup_accepts_an_omitted_mode_but_rejects_explicit_play() {
+    let offer = format!("{TCP};mode=record");
+    let mut peer = Peer::new(Version::V1);
+    peer.setup(TRACK, None, &offer, ID, TCP).unwrap();
+    assert_eq!(peer.state(TRACK), Some(TrackState::Ready));
+
+    let mut peer = Peer::new(Version::V1);
+    let play = format!("{TCP};mode=play");
+    assert!(peer.setup(TRACK, None, &offer, ID, &play).is_err());
+    assert_eq!(peer.state(TRACK), None);
+}
+
+#[test]
 fn setup_requires_one_complete_offer_before_installation() {
     for version in [Version::V1, Version::V2] {
         let mut p = Peer::new(version);

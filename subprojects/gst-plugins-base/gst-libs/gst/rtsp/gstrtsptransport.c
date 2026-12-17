@@ -684,6 +684,12 @@ invalid_transport:
   }
 }
 
+gboolean
+gst_rtsp_transport_has_mode (const GstRTSPTransport *transport)
+{
+  return (transport->runtime_parameters & RTSP_TRANSPORT_MODE) != 0;
+}
+
 GstRTSPResult
 gst_rtsp_transport_parse_version (const gchar *text, GstRTSPVersion version,
     GstRTSPTransport *transport)

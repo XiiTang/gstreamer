@@ -1,5 +1,14 @@
 # Boundless patches
 
+## RTSP recording with an omitted SETUP mode
+
+MediaMTX accepts a 1.0 RECORD offer and omits mode from the response.
+The private SETUP comparison checks mode only when the peer supplies it.
+Boundless rtsp/media.rs uses confirmed RECORD state for recording.
+Stock 1.28.9 has no private offer comparison. rtsp_state checks omission
+and an explicit PLAY conflict. The MediaMTX publishing tests exercise
+recording through FFmpeg over TCP and UDP. Deadlines and cleanup are unchanged.
+
 ## RTSP retry retirement and independent offers
 
 Boundless rtsp/worker.rs needs the private keepalive deadline through

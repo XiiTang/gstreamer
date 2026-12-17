@@ -192,6 +192,9 @@ GstRTSPResult      gst_rtsp_transport_init         (GstRTSPTransport *transport)
 GST_RTSP_API
 GstRTSPResult      gst_rtsp_transport_parse        (const gchar *str, GstRTSPTransport *transport);
 
+G_GNUC_INTERNAL
+gboolean           gst_rtsp_transport_has_mode (const GstRTSPTransport *transport);
+
 GST_RTSP_API
 GstRTSPResult      gst_rtsp_transport_parse_version (const gchar *str, GstRTSPVersion version,
                                                     GstRTSPTransport *transport);
