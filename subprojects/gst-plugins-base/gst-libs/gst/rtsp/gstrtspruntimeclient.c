@@ -184,7 +184,7 @@ session_header (GstRTSPVersion version, GstRTSPMessage *message, guint64 *timeou
           valid = !g_ascii_strcasecmp (g_strstrip (parameter), "timeout");
           gchar *number = g_strstrip (equal + 1);
           guint64 seconds = 0;
-          valid = valid && *number && (version != GST_RTSP_VERSION_2_0 || strlen (number) <= 19);
+          valid = valid && *number;
           for (const gchar *p = number; valid && *p; p++)
             {
               if (!g_ascii_isdigit (*p) || seconds > (G_MAXUINT64 - (*p - '0')) / 10)
@@ -555,10 +555,7 @@ terminate (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
     {
       gchar *id = session_header (client->version, message, NULL, NULL);
       RuntimeSession *session = lookup (client, id);
-      gchar *reason = NULL;
-      if (!session || !gst_rtsp_runtime_same_control (uri, session->aggregate)
-          || gst_rtsp_message_get_header_by_name (message, "Terminate-Reason", &reason, 0)
-                 != GST_RTSP_OK || !*reason)
+      if (!session || !gst_rtsp_runtime_same_control (uri, session->aggregate))
         {
           g_free (id);
           return;

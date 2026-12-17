@@ -663,10 +663,7 @@ fn session_timeout_is_lossless_and_explicit_keepalive_preserves_the_track() {
             .0
             .unwrap();
         request(&mut server);
-        let timeout = match version {
-            Version::V1 => u64::MAX,
-            Version::V2 => 9_999_999_999_999_999_999,
-        };
+        let timeout = u64::MAX;
         server.write_all(format!("RTSP/{wire} 200 OK\r\nCSeq: 1\r\nSession: retained-session;timeout={timeout}\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n").as_bytes()).unwrap();
         client.receive(SECOND).0.unwrap();
         let info = client.session_info("retained-session").unwrap().unwrap();

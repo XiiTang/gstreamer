@@ -22,6 +22,13 @@ after selection. No change to the stock transport parser.
 
 ## RTSP retirement and offer selection
 
+The private runtime passes a representable decimal timeout to Boundless
+rtsp/worker.rs regardless of padding. A named peer TEARDOWN takes effect
+on a matching Session and aggregate target even without Terminate-Reason.
+The reason remains header data. Stock 1.28.9 has no such session table.
+rtsp_state checks padding and overflow. The keepalive partial-frame test
+checks the distinct target and retirement without a reason.
+
 The private client uses the SDP control comparison for incoming TEARDOWN
 and accepts dollar signs in either Session version. It retains selectable
 alternatives independently of unsupported offers on the wire. Boundless

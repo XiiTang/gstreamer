@@ -561,7 +561,10 @@ fn teardown_during_write(retry: bool, wildcard: bool) {
         )
         .unwrap();
     } else {
-        peer.write_all(b"TEARDOWN RTSP://LOCALHOST/media RTSP/2.0\r\nCSeq: 7\r\nSession: s\r\nTerminate-Reason: Session-Timeout\r\n\r\n").unwrap();
+        peer.write_all(
+            b"TEARDOWN RTSP://LOCALHOST/media RTSP/2.0\r\nCSeq: 7\r\nSession: s\r\n\r\n",
+        )
+        .unwrap();
     }
     let (result, end) = native.receive_step();
     assert!(result.unwrap());

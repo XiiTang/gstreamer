@@ -195,20 +195,45 @@ fn setup_requires_one_complete_offer_before_installation() {
     );
 }
 #[test]
-fn setup_keeps_independent_sessions_and_bounds_received_ids() {
-    for id in [
-        "x".repeat(257),
-        format!("{ID};timeout=18446744073709551615"),
-    ] {
-        let mut p = Peer::new(Version::V2);
-        assert!(p.setup(TRACK, None, TCP, &id, TCP).is_err());
-        assert!(
-            p.client
-                .session_binding(id.split(';').next().unwrap())
-                .unwrap()
-                .is_none()
-        );
-    }
+fn setup_accepts_padded_timeout_and_rejects_overflow() {
+    let mut p = Peer::new(Version::V2);
+    p.setup(
+        TRACK,
+        None,
+        TCP,
+        &format!("{ID};timeout=00000000000000000060"),
+        TCP,
+    )
+    .unwrap();
+    let info = p.client.session_info(ID).unwrap().unwrap();
+    assert!(info.timeout_explicit);
+    assert_eq!(info.timeout_seconds, 60);
+    assert_eq!(p.state(TRACK), Some(TrackState::Ready));
+
+    let mut p = Peer::new(Version::V2);
+    assert!(
+        p.setup(
+            TRACK,
+            None,
+            TCP,
+            &format!("{ID};timeout=18446744073709551616"),
+            TCP
+        )
+        .is_err()
+    );
+    assert_eq!(p.state(TRACK), None);
+}
+
+#[test]
+fn setup_requires_a_session_id_the_client_can_send() {
+    let mut p = Peer::new(Version::V2);
+    let id = "x".repeat(257);
+    assert!(p.setup(TRACK, None, TCP, &id, TCP).is_err());
+    assert!(p.client.session_binding(&id).unwrap().is_none());
+}
+
+#[test]
+fn setup_keeps_independent_sessions() {
     let mut p = Peer::new(Version::V2);
     p.setup(TRACK, None, TCP, ID, TCP).unwrap();
     assert!(p.setup(TRACK, None, TCP, ID, TCP).is_err());
