@@ -34,6 +34,11 @@ tests exercise retirement, identifiers, timeout bounds and mixed offers.
 
 ## Match selected SDP fields and keep the RTP profile separate from feedback
 
+The private SDP reader frees the session charset after parsing, including
+on failure. Explicit cleanup keeps the Windows MSVC build free of compiler
+cleanup attributes. The Windows RTSP suite exercises the native build and
+`feedback_tokens_and_decoded_fields_survive_track_selection` checks decoding.
+
 The private selector for Boundless rtsp/media.rs decodes SDP names and
 information before exposing text, checks mono G.711 channels and reads
 complete feedback tokens from the SDP attributes. Stock 1.28.9 flattens

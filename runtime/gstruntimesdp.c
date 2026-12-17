@@ -165,6 +165,8 @@ validate_value (char type, const char *value)
   g_strfreev (parts);
   return ok;
 }
+static gboolean parse_lines (GstRuntimeSdp *s, const gchar *charset);
+
 static gboolean
 fields (GstRuntimeSdp *s, const guint8 *data, gsize length)
 {
@@ -192,7 +194,7 @@ fields (GstRuntimeSdp *s, const guint8 *data, gsize length)
     return FALSE;
   /* Session attributes follow s= and i=. Read the charset before
    * decoding these two fields, including each media description. */
-  g_autofree gchar *charset = NULL;
+  gchar *charset = NULL;
   for (guint i = 0; s->lines[i] && !g_str_has_prefix (s->lines[i], "m="); i++)
     if (g_str_has_prefix (s->lines[i], "a=charset:"))
       {
@@ -200,6 +202,14 @@ fields (GstRuntimeSdp *s, const guint8 *data, gsize length)
         g_strchomp (charset);
         break;
       }
+  gboolean valid = parse_lines (s, charset);
+  g_free (charset);
+  return valid;
+}
+
+static gboolean
+parse_lines (GstRuntimeSdp *s, const gchar *charset)
+{
   int scope = -1, rank = -1;
   gboolean version = FALSE, origin = FALSE, name = FALSE, time = FALSE;
   for (guint i = 0; s->lines[i]; i++)
