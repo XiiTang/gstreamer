@@ -203,7 +203,7 @@ new_session (const GstRuntimeRtpSettings *settings,
     goto failed;
   g_object_set (s->engine, "internal-ssrc", settings->ssrc, "probation", settings->probation,
                 "rtcp-min-interval", settings->rtcp_min_interval, "rtp-profile",
-                settings->feedback ? GST_RTP_PROFILE_AVPF : GST_RTP_PROFILE_AVP,
+                settings->avpf ? GST_RTP_PROFILE_AVPF : GST_RTP_PROFILE_AVP,
                 "update-ntp64-header-ext", FALSE, "bandwidth", settings->bandwidth_bps, NULL);
   if (s->encoded)
     {
@@ -851,4 +851,12 @@ gst_runtime_rtp_session_free (GstRuntimeRtpSession *s)
   g_mutex_clear (&s->stop_mutex);
   g_cond_clear (&s->stop_done);
   g_free (s);
+}
+
+gboolean
+gst_runtime_rtp_session_is_avpf (GstRuntimeRtpSession *session)
+{
+  GstRTPProfile profile;
+  g_object_get (session->engine, "rtp-profile", &profile, NULL);
+  return profile == GST_RTP_PROFILE_AVPF;
 }

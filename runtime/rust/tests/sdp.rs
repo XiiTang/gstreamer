@@ -67,6 +67,7 @@ fn selected_description_owns_caps_and_enforces_the_negotiated_track() {
         clock_rate: 8000,
         probation: 0,
         reports: None,
+        avpf: false,
         feedback: None,
         bandwidth_bps: None,
         payload: None,
@@ -191,4 +192,66 @@ fn long_feedback_names_are_retained_for_every_format() {
             .map(|index| format!("x-feedback-{index}-{text}"))
             .collect(),
     );
+}
+
+#[test]
+fn feedback_tokens_and_decoded_fields_survive_track_selection() {
+    use boundless_media::{
+        rtp,
+        sdp::{Selection, Track},
+    };
+    let feedback = rtp::Feedback {
+        nack: false,
+        pli: true,
+        fir: false,
+        rtx: None,
+    };
+    let config = rtp::Configuration {
+        ssrc: 42,
+        payload_type: 96,
+        clock_rate: 90000,
+        probation: 0,
+        reports: None,
+        avpf: true,
+        feedback: Some(&feedback),
+        bandwidth_bps: None,
+        payload: None,
+        reorder_latency: None,
+        negotiated: None,
+    };
+    for (attribute, ok) in [
+        ("96 nack-pli", false),
+        ("96 nack pli", true),
+        ("* nack pli", true),
+        ("97 nack pli", false),
+    ] {
+        let mut body=b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=caf\xe9\r\nt=0 0\r\na=charset:ISO-8859-1\r\nm=video 0 RTP/AVPF 96\r\ni=vid\xe9o\r\na=control:track\r\na=rtpmap:96 H264/90000\r\n".to_vec();
+        body.extend_from_slice(format!("a=rtcp-fb:{attribute}\r\n").as_bytes());
+        let parsed = Description::parse(&body).unwrap();
+        assert!(
+            parsed
+                .fields
+                .iter()
+                .any(|f| f.kind == 's' && f.value == "café")
+        );
+        assert!(
+            parsed
+                .fields
+                .iter()
+                .any(|f| f.kind == 'i' && f.value == "vidéo")
+        );
+        let track = Track {
+            media: 0,
+            base_uri: "rtsp://localhost/media/",
+            uri: "rtsp://localhost/media/track",
+            profile: "AVPF",
+            lower_transport: "tcp",
+            record: false,
+        };
+        assert_eq!(
+            Selection::new(&body, track, &config).is_ok(),
+            ok,
+            "{attribute}"
+        );
+    }
 }

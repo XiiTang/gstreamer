@@ -16,7 +16,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Version {
     V1,
     V2,
@@ -66,6 +66,7 @@ pub struct SessionInfo {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transport {
+    pub version: Version,
     pub generation: u64,
     pub profile: &'static str,
     pub lower_transport: &'static str,
@@ -742,6 +743,7 @@ impl Rtsp {
             unsafe { std::slice::from_raw_parts(view.ssrcs, view.ssrc_count as usize) }.to_vec()
         };
         Ok(Some(Transport {
+            version: self.version,
             generation: view.generation,
             profile: match view.profile {
                 1 => "AVP",

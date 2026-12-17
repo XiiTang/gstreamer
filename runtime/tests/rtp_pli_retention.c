@@ -67,7 +67,7 @@ check_retention (PliShape pli, guint other)
 {
   GstRuntimeRtpSettings settings = { .ssrc = 7, .payload_type = 96, .clock_rate = 90000,
                                     .probation = 0, .rtcp_min_interval = 10 * GST_MSECOND,
-                                    .reports = TRUE, .feedback = 2, .bandwidth_bps = 128000 };
+                                    .reports = TRUE, .avpf = TRUE, .feedback = 2, .bandwidth_bps = 128000 };
   TestSink sink = {0};
   GstRuntimeDiagnosticSink diagnostics = test_sink (&sink);
   GstRuntimeRtpSession *session = gst_runtime_rtp_session_new (&settings, &diagnostics,

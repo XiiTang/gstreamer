@@ -36,6 +36,7 @@ fn session(payload: Option<&Configuration<'_>>, ssrc: u32) -> (Session, Arc<comm
             clock_rate: 8000,
             probation: 0,
             reports: None,
+            avpf: false,
             feedback: None,
             bandwidth_bps: None,
             payload,

@@ -86,7 +86,7 @@ main (int argc, char **argv)
                                .probation = 0,
                                .rtcp_min_interval = 10 * GST_MSECOND,
                                .reports = TRUE,
-                               .feedback = 7,
+                               .avpf = TRUE, .feedback = 7,
                                .rtx = &at,
                                .reorder = TRUE,
                                .latency_ms = TEST_STALL_MS,

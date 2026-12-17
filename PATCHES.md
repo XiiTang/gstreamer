@@ -1,5 +1,17 @@
 # Boundless patches
 
+## Match selected SDP fields and keep the RTP profile separate from feedback
+
+The private selector for Boundless rtsp/media.rs decodes SDP names and
+information before exposing text, checks mono G.711 channels and reads
+complete feedback tokens from the SDP attributes. Stock 1.28.9 flattens
+distinct attributes to the same caps key. Keep those caps intact.
+Configure the internal engine for the negotiated AVPF profile even with
+no actions enabled. The RTSP media tests check its profile, actual PLI,
+Latin-1 and mono selection before socket transfer. The Session transport
+view names the version for RTX source selection. Existing cancellation,
+deadlines and close apply.
+
 ## Confirm RTSP negotiation and retire sessions on peer TEARDOWN
 
 The private client supplies Boundless rtsp/worker.rs with per-track state

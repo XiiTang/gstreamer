@@ -143,7 +143,7 @@ main (int argc, char **argv)
     }
   g_object_unref (engine);
   gst_object_unref (probe);
-  GstRuntimeRtpSettings settings = { 7, 96, 90000, 0, 10 * GST_MSECOND, TRUE, TRUE };
+  GstRuntimeRtpSettings settings = { 7, 96, 90000, 0, 10 * GST_MSECOND, TRUE, TRUE, 1 };
   settings.bandwidth_bps = 128000;
   TestSink as = {0}, bs = {0};
   GstRuntimeDiagnosticSink a_sink = test_sink (&as), b_sink = test_sink (&bs);
@@ -288,7 +288,7 @@ main (int argc, char **argv)
   test_sink_assert_none (&os);
   /* A reporter the LRU trims takes its RR off the surviving internal source:
    * the session keeps no entry, nor its memory, for a departed reporter. */
-  GstRuntimeRtpSettings churn = { 7, 96, 90000, 0, 10 * GST_MSECOND, TRUE, TRUE };
+  GstRuntimeRtpSettings churn = { 7, 96, 90000, 0, 10 * GST_MSECOND, TRUE, TRUE, 1 };
   churn.bandwidth_bps = 128000;
   TestSink cs = { 0 };
   GstRuntimeDiagnosticSink c_sink = test_sink (&cs);

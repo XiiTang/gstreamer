@@ -14,6 +14,7 @@ typedef struct
   guint32 ssrc, payload_type, clock_rate, probation;
   guint64 rtcp_min_interval;
   gboolean reports;
+  gboolean avpf;
   guint32 feedback; /* bit 0 NACK, bit 1 PLI, bit 2 FIR */
   const GstRuntimeRtxSettings *rtx;
   const GstRuntimePayloadSettings *payload;
@@ -104,6 +105,8 @@ typedef struct
 /* Nonzero stops the walk. */
 typedef int (*GstRuntimeStatisticVisitor) (const GstRuntimeStatistic *statistic,
                                            gpointer user_data);
+GST_API
+gboolean gst_runtime_rtp_session_is_avpf (GstRuntimeRtpSession *session);
 /* Walks the native session statistics in field order: 0 walked, 1 the visitor
  * stopped, negative no statistics or a value of a type no kind names. */
 GST_API

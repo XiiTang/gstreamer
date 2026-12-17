@@ -169,8 +169,7 @@ fields (GstRuntimeSdp *s, const guint8 *data, gsize length)
 {
   /* Protect the existing parser's materialization and fixed token workspace.
    * This is an input buffer bound, not a cumulative session/media quota. */
-  if (!length || length > 16 * 1024 * 1024 || memchr (data, 0, length)
-      || !g_utf8_validate ((const char *)data, length, NULL))
+  if (!length || length > 16 * 1024 * 1024 || memchr (data, 0, length))
     return FALSE;
   guint lines = 1;
   gsize line_length = 0;
@@ -190,6 +189,16 @@ fields (GstRuntimeSdp *s, const guint8 *data, gsize length)
   g_free (text);
   if (g_strv_length (s->lines) > 65536)
     return FALSE;
+  /* Session attributes follow s= and i=. Read the charset before
+   * decoding these two fields, including each media description. */
+  g_autofree gchar *charset = NULL;
+  for (guint i = 0; s->lines[i] && !g_str_has_prefix (s->lines[i], "m="); i++)
+    if (g_str_has_prefix (s->lines[i], "a=charset:"))
+      {
+        charset = g_strdup (s->lines[i] + strlen ("a=charset:"));
+        g_strchomp (charset);
+        break;
+      }
   int scope = -1, rank = -1;
   gboolean version = FALSE, origin = FALSE, name = FALSE, time = FALSE;
   for (guint i = 0; s->lines[i]; i++)
@@ -206,6 +215,22 @@ fields (GstRuntimeSdp *s, const guint8 *data, gsize length)
         if ((guchar)line[j] < 32 && line[j] != '\t')
           return FALSE;
       char type = line[0];
+      if ((type == 's' || type == 'i') && charset && g_ascii_strcasecmp (charset, "UTF-8"))
+        {
+          gsize written;
+          gchar *value = g_convert (line + 2, n - 2, "UTF-8", charset, NULL, &written, NULL);
+          if (!value || written > 65534 || memchr (value, 0, written))
+            {
+              g_free (value);
+              return FALSE;
+            }
+          s->lines[i] = g_strdup_printf ("%c=%s", type, value);
+          g_free (value);
+          g_free (line);
+          line = s->lines[i];
+        }
+      else if (!g_utf8_validate (line, n, NULL))
+        return FALSE;
       if (type == 'm')
         {
           if (!version || !origin || !name || !time)
@@ -483,10 +508,41 @@ number_field (const GstStructure *s, const gchar *name, guint64 expected, gboole
   return decimal (text, G_MAXUINT64) && g_ascii_strtoull (text, NULL, 10) == expected;
 }
 static gboolean
-feedback_field (const GstStructure *s, const gchar *name)
+feedback_allowed (const GstSDPMedia *media, guint payload, guint requested)
 {
-  gboolean enabled = FALSE;
-  return gst_structure_get_boolean (s, name, &enabled) && enabled;
+  if (!requested)
+    return TRUE;
+  gboolean declared = FALSE;
+  guint allowed = 0;
+  for (guint i = 0; i < gst_sdp_media_attributes_len (media); i++)
+    {
+      const GstSDPAttribute *attribute = gst_sdp_media_get_attribute (media, i);
+      if (strcmp (attribute->key, "rtcp-fb") || !attribute->value)
+        continue;
+      declared = TRUE;
+      gchar **tokens = g_strsplit_set (attribute->value, " \t", -1);
+      const gchar *words[4];
+      guint count = 0;
+      for (guint j = 0; tokens[j] && count < 4; j++)
+        if (*tokens[j])
+          words[count++] = tokens[j];
+      if (count >= 2 && (!strcmp (words[0], "*")
+                         || (decimal (words[0], 127) && atoi (words[0]) == (int) payload)))
+        {
+          if (!g_ascii_strcasecmp (words[1], "nack"))
+            {
+              if (count == 2)
+                allowed |= 1;
+              else if (count == 3 && !g_ascii_strcasecmp (words[2], "pli"))
+                allowed |= 2;
+            }
+          else if (count == 3 && !g_ascii_strcasecmp (words[1], "ccm")
+                   && !g_ascii_strcasecmp (words[2], "fir"))
+            allowed |= 4;
+        }
+      g_strfreev (tokens);
+    }
+  return !declared || (allowed & requested) == requested;
 }
 /* RTSP descriptions express direction from the client's perspective. */
 static gboolean
@@ -552,9 +608,7 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
   const GstStructure *actual = gst_caps_get_structure (caps, 0);
   if (!number_field (actual, "clock-rate", settings->clock_rate, FALSE))
     return -2;
-  if (((settings->feedback & 1) && !feedback_field (actual, "rtcp-fb-nack"))
-      || ((settings->feedback & 2) && !feedback_field (actual, "rtcp-fb-nack-pli"))
-      || ((settings->feedback & 4) && !feedback_field (actual, "rtcp-fb-ccm-fir")))
+  if (!feedback_allowed (m, settings->payload_type, settings->feedback))
     return -2;
   if (settings->rtx)
     {
@@ -612,6 +666,8 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
         valid = valid && number_field (actual, "packetization-mode", 1, FALSE);
       if (codec.format == GST_RUNTIME_PAYLOAD_H265)
         valid = valid && number_field (actual, "sprop-max-don-diff", 0, TRUE);
+      if (codec.format == GST_RUNTIME_PAYLOAD_PCMA || codec.format == GST_RUNTIME_PAYLOAD_PCMU)
+        valid = valid && number_field (actual, "encoding-params", 1, TRUE);
       if (codec.format == GST_RUNTIME_PAYLOAD_OPUS)
         valid = valid && number_field (actual, "encoding-params", 2, FALSE);
       if (codec.format == GST_RUNTIME_PAYLOAD_AAC)

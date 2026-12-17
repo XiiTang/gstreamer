@@ -15,6 +15,7 @@ pub struct Configuration<'a> {
     pub clock_rate: u32,
     pub probation: u32,
     pub reports: Option<Duration>,
+    pub avpf: bool,
     pub feedback: Option<&'a Feedback>,
     pub bandwidth_bps: Option<u64>,
     pub payload: Option<&'a crate::payload::Configuration<'a>>,
@@ -107,6 +108,7 @@ pub(crate) struct Settings {
     probation: u32,
     rtcp_min_interval: u64,
     reports: i32,
+    avpf: i32,
     feedback: u32,
     rtx: *const Rtx,
     payload: *const crate::payload::Settings,
@@ -228,6 +230,8 @@ unsafe extern "C" fn visit_statistic(raw: *const RawStatistic, user_data: *mut c
     0
 }
 unsafe extern "C" {
+    #[cfg(feature = "test-support")]
+    fn gst_runtime_rtp_session_is_avpf(session: *mut c_void) -> i32;
     fn gst_runtime_rtp_session_new(
         settings: *const Settings,
         sink: *const RawSink,
@@ -355,6 +359,7 @@ pub(crate) fn with_settings<T>(
             .map_or(Ok(0), |v| u64::try_from(v.as_nanos()))
             .map_err(|_| Error(-5))?,
         reports: i32::from(c.reports.is_some()),
+        avpf: i32::from(c.avpf || c.feedback.is_some()),
         feedback: c.feedback.map_or(0, |f| {
             u32::from(f.nack) | (u32::from(f.pli) << 1) | (u32::from(f.fir) << 2)
         }),
@@ -384,6 +389,11 @@ pub(crate) fn with_settings<T>(
     Ok(result)
 }
 impl Session {
+    #[cfg(feature = "test-support")]
+    pub fn is_avpf(&self) -> bool {
+        unsafe { gst_runtime_rtp_session_is_avpf(self.inner.raw.as_ptr()) != 0 }
+    }
+
     pub fn new(
         c: Configuration<'_>,
         sink: Arc<dyn DiagnosticSink>,
@@ -658,6 +668,7 @@ mod tests {
             clock_rate: 90000,
             probation: 0,
             reports: Some(Duration::from_millis(10)),
+            avpf: false,
             feedback: Some(&feedback),
             bandwidth_bps: Some(128000),
             payload: None,
@@ -748,6 +759,7 @@ mod tests {
                 clock_rate: 90000,
                 probation: 0,
                 reports: None,
+                avpf: false,
                 feedback: None,
                 bandwidth_bps: None,
                 payload: None,
