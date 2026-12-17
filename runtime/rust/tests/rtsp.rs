@@ -330,7 +330,7 @@ fn incremental_owned_request_and_declared_data_progress_while_read_is_partial() 
     assert!(client.write_step().0.unwrap());
     request(&mut server);
     server
-        .write_all(b"RTSP/2.0 200 OK\r\nCSeq: 2\r\nContent-Length: 3\r\n\r\na")
+        .write_all(b"RTSP/2.0 200 OK\r\nCSeq: 2\r\nSession: s\r\nContent-Type: text/parameters\r\nContent-Length: 3\r\n\r\na")
         .unwrap();
     assert!(!client.receive_step().0.unwrap());
     assert!(client.send_data_begin(5, &[0, 255, 1]).unwrap());
