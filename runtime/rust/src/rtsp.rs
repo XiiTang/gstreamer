@@ -34,6 +34,8 @@ pub struct Dispatch {
 }
 #[derive(Debug)]
 pub struct Message {
+    /// A server TEARDOWN took effect. Zero means no outstanding CSeq ended.
+    pub termination: Option<u32>,
     pub kind: i32,
     pub status: i32,
     pub channel: i32,
@@ -264,6 +266,22 @@ impl Rtsp {
         native: &NativeMessage,
         message: &mut Message,
     ) -> Result<(), Error> {
+        if message.kind == 1 {
+            let mut sequence = 0;
+            let scope =
+                unsafe { ffi::gst_runtime_rtsp_termination(self.inner.0.as_ptr(), &mut sequence) };
+            if !scope.is_null() {
+                let scope = unsafe { CStr::from_ptr(scope) }
+                    .to_str()
+                    .expect("ASCII session identifier");
+                self.keepalives.terminate(scope);
+                if let Some(auth) = self.authentication.as_mut() {
+                    sequence = auth.terminate(scope, sequence);
+                }
+                message.termination = Some(sequence);
+            }
+            return Ok(());
+        }
         let Some(auth) = self.authentication.as_mut() else {
             return Ok(());
         };
@@ -793,6 +811,12 @@ impl Rtsp {
             )
         })
     }
+    pub fn request_session_id<'a>(&self, value: &'a str) -> Option<&'a str> {
+        let id = value.trim_ascii();
+        let text = text(id).ok()?;
+        (unsafe { ffi::gst_runtime_rtsp_session_id(self.inner.0.as_ptr(), text.as_ptr()) } != 0)
+            .then_some(id)
+    }
     pub fn session_info(&mut self, session: &str) -> Result<Option<SessionInfo>, Error> {
         let session = CString::new(session).map_err(|_| Error::INVALID)?;
         let mut seconds = 0;
@@ -873,6 +897,7 @@ impl NativeMessage {
             ));
         }
         Message {
+            termination: None,
             kind: view.kind,
             status: view.status,
             channel: view.channel,

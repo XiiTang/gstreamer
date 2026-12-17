@@ -102,6 +102,21 @@ pub(super) struct Authentication {
 }
 
 impl Authentication {
+    pub(super) fn terminate(&mut self, scope: &str, sequence: u32) -> u32 {
+        if sequence != 0 {
+            self.in_flight = None;
+        }
+        if let Some((sent, _)) = &self.due
+            && (scope == "*"
+                || sent.headers.iter().any(|(key, value)| {
+                    key.eq_ignore_ascii_case("Session") && value.trim() == scope
+                }))
+        {
+            return self.due.take().unwrap().1;
+        }
+        sequence
+    }
+
     pub(super) fn new(credential: Credential) -> Result<Self, Error> {
         let fits = |value: &str| value.len() <= 65536;
         if !match &credential {
@@ -354,6 +369,7 @@ mod generation_tests {
         assert!(auth.dispatched(first));
         *current.lock().unwrap() = "second".into();
         let mut challenge = Message {
+            termination: None,
             kind: 2,
             status: 401,
             channel: 0,

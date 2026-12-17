@@ -368,3 +368,15 @@ gst_runtime_rtsp_bind_aggregate (GstRuntimeRtsp *client, const char *session,
 {
   return gst_rtsp_runtime_client_bind_aggregate (client->client, session, uri, generation);
 }
+
+int
+gst_runtime_rtsp_session_id (GstRuntimeRtsp *client, const gchar *id)
+{
+  return gst_rtsp_runtime_session_id (client->version, id);
+}
+
+const gchar *
+gst_runtime_rtsp_termination (GstRuntimeRtsp *client, guint32 *sequence)
+{
+  return gst_rtsp_runtime_client_termination (client->client, sequence);
+}

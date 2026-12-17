@@ -688,7 +688,28 @@ GstRTSPResult
 gst_rtsp_transport_parse_version (const gchar *text, GstRTSPVersion version,
     GstRTSPTransport *transport)
 {
-  GstRTSPResult result = gst_rtsp_transport_parse (text, transport);
+  /* EQUAL and list SLASH include separating whitespace in RTSP 2.0.
+   * The transport identifier and quoted values are not list separators. */
+  gchar *normalized = NULL;
+  if (version == GST_RTSP_VERSION_2_0 && text) {
+    gboolean parameter = FALSE, quoted = FALSE;
+    normalized = g_strdup (text);
+    gchar *out = normalized;
+    for (const gchar *p = text; *p; p++) {
+      if (*p == '"') quoted = !quoted;
+      if (!quoted && *p == ';') parameter = TRUE;
+      if (parameter && !quoted && (*p == '=' || *p == '/')) {
+        while (out > normalized && (out[-1] == ' ' || out[-1] == '\t')) out--;
+        *out++ = *p;
+        p += strspn (p + 1, " \t");
+      } else {
+        *out++ = *p;
+      }
+    }
+    *out = 0;
+  }
+  GstRTSPResult result = gst_rtsp_transport_parse (normalized ? normalized : text, transport);
+  g_free (normalized);
   if (result != GST_RTSP_OK) return result;
   if (transport->runtime_unknown_parameter || transport->trans != GST_RTSP_TRANS_RTP)
     return GST_RTSP_ENOTIMPL;

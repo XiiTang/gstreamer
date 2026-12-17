@@ -112,7 +112,20 @@ fn versioned_transport_view_is_owned_after_next_setup_and_close() {
         let (stream, mut server) = UnixStream::pair().unwrap();
         let mut client = Rtsp::from_stream(stream.into(), URI, version, 4096).unwrap();
         assert!(client.transport("s", URI).unwrap().is_none());
-        client.request("SETUP", URI, &[], &[], SECOND).0.unwrap();
+        let offer = match version {
+            Version::V1 => "RTP/AVP/TCP;unicast;interleaved=4-5",
+            Version::V2 => "RTP/AVP/UDP;unicast;dest_addr=\":8000\"/\":8001\"",
+        };
+        client
+            .request(
+                "SETUP",
+                URI,
+                &[("Transport", offer), ("Accept-Ranges", "npt")],
+                &[],
+                SECOND,
+            )
+            .0
+            .unwrap();
         request(&mut server);
         server
             .write_all(
@@ -137,7 +150,17 @@ fn versioned_transport_view_is_owned_after_next_setup_and_close() {
             }
         }
         client
-            .request("SETUP", URI, &[("Session", "s")], &[], SECOND)
+            .request(
+                "SETUP",
+                URI,
+                &[
+                    ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                    ("Accept-Ranges", "npt"),
+                    ("Session", "s"),
+                ],
+                &[],
+                SECOND,
+            )
             .0
             .unwrap();
         request(&mut server);
@@ -159,11 +182,13 @@ fn overlapping_interleaved_channels_cannot_bind_a_sibling_track() {
     let (stream, mut server) = UnixStream::pair().unwrap();
     let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
     for (sequence, uri) in [(1, URI.to_owned()), (2, format!("{URI}/other"))] {
-        let headers = if sequence == 1 {
-            vec![]
-        } else {
-            vec![("Session", "s")]
-        };
+        let mut headers = vec![
+            ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+            ("Accept-Ranges", "npt"),
+        ];
+        if sequence != 1 {
+            headers.push(("Session", "s"));
+        }
         client
             .request("SETUP", &uri, &headers, &[], SECOND)
             .0
@@ -191,7 +216,19 @@ fn a_track_keeps_its_confirmed_state_when_its_connection_ends() {
     for (version, wire) in [(Version::V1, "1.0"), (Version::V2, "2.0")] {
         let (stream, mut server) = UnixStream::pair().unwrap();
         let mut client = Rtsp::from_stream(stream.into(), URI, version, 4096).unwrap();
-        client.request("SETUP", URI, &[], &[], SECOND).0.unwrap();
+        client
+            .request(
+                "SETUP",
+                URI,
+                &[
+                    ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                    ("Accept-Ranges", "npt"),
+                ],
+                &[],
+                SECOND,
+            )
+            .0
+            .unwrap();
         request(&mut server);
         server.write_all(format!("RTSP/{wire} 200 OK\r\nCSeq: 1\r\nSession: s\r\nTransport: RTP/AVP/TCP;unicast;interleaved=4-5\r\n\r\n").as_bytes()).unwrap();
         client.receive(SECOND).0.unwrap();
@@ -266,7 +303,15 @@ fn incremental_owned_request_and_declared_data_progress_while_read_is_partial() 
     let (stream, mut server) = UnixStream::pair().unwrap();
     let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
     assert!(client.send_data_begin(4, b"no setup").is_err());
-    let (result, dispatch) = client.request_begin("SETUP", URI, &[], &[]);
+    let (result, dispatch) = client.request_begin(
+        "SETUP",
+        URI,
+        &[
+            ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+            ("Accept-Ranges", "npt"),
+        ],
+        &[],
+    );
     assert!(result.unwrap());
     assert!(!dispatch.may_have_been_sent);
     assert!(!client.request_begin("OPTIONS", URI, &[], &[]).0.unwrap());
@@ -423,7 +468,20 @@ fn a_401_answered_while_data_is_written_keeps_the_cseq_it_named() {
     server.set_read_timeout(Some(SECOND)).unwrap();
     let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
     digest(&mut client);
-    assert!(client.request_begin("SETUP", URI, &[], &[]).0.unwrap());
+    assert!(
+        client
+            .request_begin(
+                "SETUP",
+                URI,
+                &[
+                    ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                    ("Accept-Ranges", "npt")
+                ],
+                &[]
+            )
+            .0
+            .unwrap()
+    );
     written(&mut client);
     request(&mut server);
     server.write_all(b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nSession: s\r\nTransport: RTP/AVP/TCP;unicast;interleaved=4-5\r\n\r\n").unwrap();
@@ -478,7 +536,10 @@ fn a_digest_proof_that_does_not_verify_fails_the_connection() {
         .request(
             "SETUP",
             URI,
-            &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
+            &[
+                ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                ("Accept-Ranges", "npt"),
+            ],
             &[],
             SECOND,
         )
@@ -513,7 +574,10 @@ fn a_reply_whose_digest_proof_fails_changes_no_track() {
         .request(
             "SETUP",
             URI,
-            &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
+            &[
+                ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                ("Accept-Ranges", "npt"),
+            ],
             &[],
             SECOND,
         )
@@ -589,17 +653,24 @@ fn session_timeout_is_lossless_and_explicit_keepalive_preserves_the_track() {
             .request(
                 "SETUP",
                 URI,
-                &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
+                &[
+                    ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                    ("Accept-Ranges", "npt"),
+                ],
                 &[],
                 SECOND,
             )
             .0
             .unwrap();
         request(&mut server);
-        server.write_all(format!("RTSP/{wire} 200 OK\r\nCSeq: 1\r\nSession: retained-session;timeout=18446744073709551615\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n").as_bytes()).unwrap();
+        let timeout = match version {
+            Version::V1 => u64::MAX,
+            Version::V2 => 9_999_999_999_999_999_999,
+        };
+        server.write_all(format!("RTSP/{wire} 200 OK\r\nCSeq: 1\r\nSession: retained-session;timeout={timeout}\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n").as_bytes()).unwrap();
         client.receive(SECOND).0.unwrap();
         let info = client.session_info("retained-session").unwrap().unwrap();
-        assert_eq!(info.timeout_seconds, u64::MAX);
+        assert_eq!(info.timeout_seconds, timeout);
         assert!(info.timeout_explicit);
         client
             .request(
@@ -620,7 +691,7 @@ fn session_timeout_is_lossless_and_explicit_keepalive_preserves_the_track() {
             .unwrap();
         client.receive(SECOND).0.unwrap();
         let info = client.session_info("retained-session").unwrap().unwrap();
-        assert_eq!(info.timeout_seconds, u64::MAX);
+        assert_eq!(info.timeout_seconds, timeout);
         assert!(info.control_response_age < SECOND);
         assert_eq!(
             client.state("retained-session", URI).unwrap(),

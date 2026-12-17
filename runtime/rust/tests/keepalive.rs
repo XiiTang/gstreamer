@@ -97,7 +97,10 @@ fn connected(version: Version) -> (Rtsp, Peer) {
         .request(
             "SETUP",
             URI,
-            &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
+            &[
+                ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                ("Accept-Ranges", "npt"),
+            ],
             &[],
             Duration::from_secs(1),
         )
@@ -152,9 +155,10 @@ fn fresh_keepalive_checks_admission_without_callback_authentication() {
     let end = Instant::now() + Duration::from_secs(1);
     let refused = loop {
         if let Some(event) = native
-            .maintain_with_admission(|_| panic!("no authentication supplier"), || {
-                Err(Error::HOST_MEMORY)
-            })
+            .maintain_with_admission(
+                |_| panic!("no authentication supplier"),
+                || Err(Error::HOST_MEMORY),
+            )
             .unwrap()
         {
             break event;
@@ -371,7 +375,10 @@ fn keepalives_answer_with_the_connections_digest_session() {
             .request(
                 "SETUP",
                 URI,
-                &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
+                &[
+                    ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                    ("Accept-Ranges", "npt"),
+                ],
                 &[],
                 Duration::from_secs(1),
             )

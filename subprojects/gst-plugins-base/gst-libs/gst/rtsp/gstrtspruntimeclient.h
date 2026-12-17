@@ -4,8 +4,10 @@
 #include <gst/rtsp/gstrtspconnection.h>
 #include <gst/rtsp/gstrtsptransport.h>
 G_BEGIN_DECLS
+gboolean gst_rtsp_runtime_session_id (GstRTSPVersion version, const gchar *id);
 
 typedef struct _GstRTSPRuntimeClient GstRTSPRuntimeClient;
+const gchar *gst_rtsp_runtime_client_termination (GstRTSPRuntimeClient *client, guint32 *sequence);
 typedef enum
 {
   GST_RTSP_RUNTIME_READY,

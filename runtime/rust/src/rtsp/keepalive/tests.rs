@@ -55,7 +55,10 @@ fn connected_at(version: Version, wire: &str, initial: u32) -> Fixture {
         .request(
             "SETUP",
             URI,
-            &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
+            &[
+                ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+                ("Accept-Ranges", "npt"),
+            ],
             &[],
             BUDGET,
         )

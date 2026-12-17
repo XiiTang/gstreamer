@@ -1,5 +1,17 @@
 # Boundless patches
 
+## Confirm RTSP negotiation and retire sessions on peer TEARDOWN
+
+The private client supplies Boundless rtsp/worker.rs with per-track state
+and a single outstanding exchange. Stock 1.28.9 has no such state table.
+Keep the offered alternatives until the final response. Check versioned
+Session and Transport rules before replacement and allocate interleaved
+channels across the connection. A peer end cancels the scoped schedule and
+Digest continuation. Finish any frame already writing without awaiting its
+reply. Existing deadlines and close remain in force. The rtsp_state socket
+tests cover negotiation, control scope and missing Session echoes. The
+Boundless RTSP tests cover channel use, peer retirement and responding.
+
 ## Match SDP control authorities without case
 
 The private SDP selector compares a resolved control with the track

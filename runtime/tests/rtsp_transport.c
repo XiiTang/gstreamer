@@ -358,6 +358,8 @@ operation (GstRTSPRuntimeClient *client, int peer, GstRTSPVersion version, GstRT
   request.type_data.request.version = version;
   if (session)
     gst_rtsp_message_add_header (&request, GST_RTSP_HDR_SESSION, session);
+  if (method == GST_RTSP_SETUP && version == GST_RTSP_VERSION_2_0)
+    gst_rtsp_message_add_header (&request, GST_RTSP_HDR_ACCEPT_RANGES, "npt");
   if (method == GST_RTSP_SETUP)
     gst_rtsp_message_add_header (&request, GST_RTSP_HDR_TRANSPORT,
                                  "RTP/AVP/TCP;unicast;interleaved=0-1");
@@ -454,10 +456,11 @@ explicit_state (GstRTSPVersion version)
   g_assert_cmpint (recv (pair[1], &no_implicit_request, 1, MSG_DONTWAIT), ==, -1);
   g_assert_cmpint (errno, ==, EAGAIN);
   operation (client, pair[1], version, GST_RTSP_OPTIONS, root, session, seq++, 200,
-             "Session: retained-session; timeout = 18446744073709551615\r\n");
+             version == GST_RTSP_VERSION_2_0 ? "Session: retained-session; timeout = 9999999999999999999\r\n"
+                                           : "Session: retained-session; timeout = 18446744073709551615\r\n");
   g_assert_true (
       gst_rtsp_runtime_client_session_info (client, session, &seconds, &explicit_timeout, &age));
-  g_assert_cmpuint (seconds, ==, G_MAXUINT64);
+  g_assert_cmpuint (seconds, ==, version == GST_RTSP_VERSION_2_0 ? G_GUINT64_CONSTANT (9999999999999999999) : G_MAXUINT64);
   operation (client, pair[1], version, GST_RTSP_SETUP, one, session, seq++, 200,
              "Session: retained-session\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n");
   g_assert_true (
@@ -466,18 +469,33 @@ explicit_state (GstRTSPVersion version)
   g_assert_false (explicit_timeout);
   state_is (client, one, GST_RTSP_RUNTIME_READY);
   state_is (client, two, GST_RTSP_RUNTIME_READY);
-  operation (client, pair[1], version, GST_RTSP_PLAY, one, session, seq++, 200, NULL);
-  state_is (client, one, GST_RTSP_RUNTIME_PLAYING);
-  state_is (client, two, GST_RTSP_RUNTIME_READY);
-  operation (client, pair[1], version, GST_RTSP_PAUSE, root, session, seq++, 455, NULL);
-  state_is (client, one, GST_RTSP_RUNTIME_PLAYING);
-  state_is (client, two, GST_RTSP_RUNTIME_READY);
-  operation (client, pair[1], version, GST_RTSP_PLAY, root, session, seq++, 200, NULL);
+  const char *echo = "Session: retained-session\r\n";
+  if (version == GST_RTSP_VERSION_1_0)
+    {
+      operation (client, pair[1], version, GST_RTSP_PLAY, one, session, seq++, 200, NULL);
+      state_is (client, one, GST_RTSP_RUNTIME_PLAYING);
+      state_is (client, two, GST_RTSP_RUNTIME_READY);
+      operation (client, pair[1], version, GST_RTSP_PAUSE, root, session, seq++, 455, NULL);
+      state_is (client, one, GST_RTSP_RUNTIME_PLAYING);
+      state_is (client, two, GST_RTSP_RUNTIME_READY);
+    }
+  operation (client, pair[1], version, GST_RTSP_PLAY, root, session, seq++, 200, echo);
   state_is (client, one, GST_RTSP_RUNTIME_PLAYING);
   state_is (client, two, GST_RTSP_RUNTIME_PLAYING);
-  operation (client, pair[1], version, GST_RTSP_TEARDOWN, one, session, seq++, 200, NULL);
+  if (version == GST_RTSP_VERSION_2_0)
+    {
+      operation (client, pair[1], version, GST_RTSP_PAUSE, root, session, seq++, 200, echo);
+      state_is (client, one, GST_RTSP_RUNTIME_READY);
+      state_is (client, two, GST_RTSP_RUNTIME_READY);
+    }
+  operation (client, pair[1], version, GST_RTSP_TEARDOWN, one, session, seq++, 200, echo);
   GstRTSPRuntimeState absent;
   g_assert_false (gst_rtsp_runtime_client_track_state (client, session, one, &absent));
+  if (version == GST_RTSP_VERSION_2_0)
+    {
+      state_is (client, two, GST_RTSP_RUNTIME_READY);
+      operation (client, pair[1], version, GST_RTSP_PLAY, root, session, seq++, 200, echo);
+    }
   state_is (client, two, GST_RTSP_RUNTIME_PLAYING);
   GstRTSPMessage request = { 0 }, reply = { 0 };
   gst_rtsp_message_init_request (&request, GST_RTSP_PLAY, one);
@@ -657,6 +675,8 @@ invalid_session_timeout (GstRTSPVersion version, const gchar *value)
   GstRTSPMessage request = { 0 }, response = { 0 };
   gst_rtsp_message_init_request (&request, GST_RTSP_SETUP, "rtsp://never-resolve.invalid/live/one");
   request.type_data.request.version = version;
+  if (version == GST_RTSP_VERSION_2_0)
+    gst_rtsp_message_add_header (&request, GST_RTSP_HDR_ACCEPT_RANGES, "npt");
   gst_rtsp_message_add_header (&request, GST_RTSP_HDR_TRANSPORT,
                                "RTP/AVP/TCP;unicast;interleaved=0-1");
   g_assert_cmpint (gst_rtsp_runtime_client_request (client, &request, 1000000), ==, GST_RTSP_OK);
