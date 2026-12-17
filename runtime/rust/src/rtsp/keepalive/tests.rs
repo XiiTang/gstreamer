@@ -47,7 +47,16 @@ fn connected(version: Version, wire: &str) -> Fixture {
     connected_at(version, wire, 1)
 }
 fn connected_at(version: Version, wire: &str, initial: u32) -> Fixture {
-    let (client, mut peer) = UnixStream::pair().unwrap();
+    let (client, peer) = UnixStream::pair().unwrap();
+    connected_pair(version, wire, initial, client, peer)
+}
+fn connected_pair(
+    version: Version,
+    wire: &str,
+    initial: u32,
+    client: UnixStream,
+    mut peer: UnixStream,
+) -> Fixture {
     peer.set_read_timeout(Some(BUDGET)).unwrap();
     peer.set_write_timeout(Some(BUDGET)).unwrap();
     let mut native = Rtsp::from_stream_at(client.into(), URI, version, 4096, initial).unwrap();
@@ -461,4 +470,64 @@ fn last_cseq_preserves_the_challenge_and_stops_new_writes() {
         peer.read_to_end(&mut rest).unwrap();
         assert!(rest.is_empty());
     }
+}
+
+#[test]
+fn peer_teardown_leaves_the_partial_frame_on_its_original_deadline() {
+    use std::os::fd::AsRawFd;
+    let (client, peer) = UnixStream::pair().unwrap();
+    let size: libc::c_int = 4096;
+    // SAFETY: the stream remains open and size is a live socket option.
+    assert_eq!(
+        unsafe {
+            libc::setsockopt(
+                client.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&raw const size).cast(),
+                std::mem::size_of_val(&size) as libc::socklen_t,
+            )
+        },
+        0
+    );
+    let Fixture {
+        mut native,
+        mut peer,
+        clock,
+        ..
+    } = connected_pair(Version::V2, "2.0", 1, client, peer);
+    let options = Keepalive {
+        uri: format!("{URI}/{}", "a".repeat(60000)),
+        ..configuration()
+    };
+    let timeout = options.response_timeout;
+    let _cycle = native.configure_keepalive("s", Some(options)).unwrap();
+    *clock.lock().unwrap() += Duration::from_secs(1);
+    assert!(
+        native
+            .maintain(|_| Some(Ok(credential("scheduled"))))
+            .unwrap()
+            .is_none()
+    );
+    assert!(native.maintenance_writing());
+    let mut start = [0; 13];
+    peer.read_exact(&mut start).unwrap();
+    assert_eq!(&start, b"GET_PARAMETER");
+    *clock.lock().unwrap() += timeout / 2;
+    peer.write_all(b"TEARDOWN RTSP://LOCALHOST/Media RTSP/2.0\r\nCSeq: 6\r\nSession: s\r\nTerminate-Reason: Session-Timeout\r\n\r\n").unwrap();
+    let (result, other) = native.receive(BUDGET);
+    result.unwrap();
+    assert_eq!(other.termination, None);
+    peer.write_all(b"TEARDOWN RTSP://LOCALHOST/media RTSP/2.0\r\nCSeq: 7\r\nSession: s\r\nTerminate-Reason: Session-Timeout\r\n\r\n").unwrap();
+    let (result, end) = native.receive(BUDGET);
+    result.unwrap();
+    assert_eq!(end.termination, Some(2));
+    assert!(native.maintenance_writing());
+    assert!(!native.keepalive_dispatched());
+    *clock.lock().unwrap() += timeout / 2;
+    let failure = native.maintain(|_| panic!("retired")).unwrap_err();
+    assert_eq!(failure.error, Error::TIMEOUT);
+    assert!(failure.session.is_none());
+    assert!(!native.maintenance_writing());
+    assert!(native.request("OPTIONS", URI, &[], &[], BUDGET).0.is_err());
 }

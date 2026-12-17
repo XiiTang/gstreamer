@@ -22,6 +22,7 @@ name = "boundless-media"
 version = "0.1.0"
 dependencies = [
  "http-auth",
+ "libc",
  "serde_json",
  "sha2",
  "zeroize",

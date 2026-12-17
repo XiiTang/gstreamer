@@ -123,7 +123,7 @@ struct Pending {
 }
 #[derive(Default)]
 pub(super) struct State {
-    draining: bool,
+    draining: Option<(Instant, Dispatch)>,
     schedules: BTreeMap<String, Scheduled>,
     pending: Option<Pending>,
     selected: Option<KeepaliveDue>,
@@ -226,14 +226,14 @@ impl Rtsp {
     /// A request the owner sends itself is due, being written or awaiting its
     /// response: the caller's own requests wait.
     pub fn maintenance_pending(&self) -> bool {
-        self.keepalives.draining
+        self.keepalives.draining.is_some()
             || self.keepalives.selected.is_some()
             || self.keepalives.pending.is_some()
             || self.authentication.as_ref().is_some_and(|auth| auth.busy())
     }
     /// A request the owner sends itself is being written: other writes wait.
     pub fn maintenance_writing(&self) -> bool {
-        self.keepalives.draining
+        self.keepalives.draining.is_some()
             || self.keepalives.pending.as_ref().is_some_and(|p| p.writing)
             || self
                 .authentication
@@ -303,7 +303,10 @@ impl State {
             self.selected.take();
         }
         if self.pending.as_ref().is_some_and(|p| ends(&p.session)) {
-            self.draining = self.pending.take().unwrap().writing;
+            let pending = self.pending.take().unwrap();
+            if pending.writing {
+                self.draining = Some((pending.deadline, pending.dispatch));
+            }
         }
     }
 
@@ -361,13 +364,24 @@ impl State {
         prepare: &mut impl FnMut(&KeepaliveDue) -> Option<Result<Credential, Error>>,
         admit: &mut impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<KeepaliveEvent>, MaintenanceFailure> {
-        if self.draining {
+        if let Some((deadline, dispatch)) = self.draining {
+            if self.now() >= deadline {
+                self.draining = None;
+                unsafe { crate::ffi::gst_runtime_rtsp_invalidate(native.inner.0.as_ptr()) };
+                return Err(MaintenanceFailure {
+                    session: None,
+                    dispatch,
+                    error: Error::TIMEOUT,
+                });
+            }
             let (result, dispatch) = native.write_step();
-            self.draining = !result.map_err(|error| MaintenanceFailure {
+            if result.map_err(|error| MaintenanceFailure {
                 error,
                 dispatch,
                 session: None,
-            })?;
+            })? {
+                self.draining = None;
+            }
             return Ok(None);
         }
         if let Some(mut pending) = self.pending.take() {

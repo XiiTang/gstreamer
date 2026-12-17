@@ -1,4 +1,5 @@
 #include "gstruntimesdp.h"
+#include <gst/rtsp/gstrtspruntimeclient.h>
 #include <gio/gio.h>
 #include <gst/rtp/gstrtppayloads.h>
 #include <gst/sdp/gstsdpmessage.h>
@@ -418,18 +419,6 @@ gst_runtime_sdp_parameter (GstRuntimeSdp *s, guint media, guint format, guint in
     return -2;
   return 0;
 }
-/* Both inputs have an authority without userinfo. Keep the resource
- * spelling significant, including a query without a path. */
-static gboolean
-same_control (const char *control, const char *track)
-{
-  const char *authority = strstr (control, "://");
-  if (!authority)
-    return FALSE;
-  gsize length = authority + 3 - control + strcspn (authority + 3, "/?");
-  return !g_ascii_strncasecmp (control, track, length)
-         && !strcmp (control + length, track + length);
-}
 static gboolean
 control_uri (const char *text)
 {
@@ -600,7 +589,7 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
   g_free (protocol);
   gchar *control = NULL;
   valid = valid && gst_runtime_sdp_control (s, media, base, &control) == 0 && control
-          && same_control (control, uri);
+          && gst_rtsp_runtime_same_control (control, uri);
   g_free (control);
   GstCaps *caps = payload_caps (s, media, settings->payload_type);
   if (!valid || !caps || !gst_caps_is_fixed (caps))

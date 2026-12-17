@@ -25,4 +25,5 @@ http-auth = { git = "https://github.com/XiiTang/http-auth", rev = "73ddc424dafdd
 zeroize = "1.8"
 
 [dev-dependencies]
+libc = "0.2"
 sha2 = "0.10"

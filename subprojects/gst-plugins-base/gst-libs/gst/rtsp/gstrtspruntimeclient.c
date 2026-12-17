@@ -135,13 +135,25 @@ valid_uri (const gchar *value)
       return FALSE;
   return TRUE;
 }
+/* Both inputs have an authority without userinfo. Keep the resource
+ * spelling significant, including a query without a path. */
+gboolean
+gst_rtsp_runtime_same_control (const char *control, const char *track)
+{
+  const char *authority = strstr (control, "://");
+  if (!authority)
+    return FALSE;
+  gsize length = authority + 3 - control + strcspn (authority + 3, "/?");
+  return !g_ascii_strncasecmp (control, track, length)
+         && !strcmp (control + length, track + length);
+}
 gboolean
 gst_rtsp_runtime_session_id (GstRTSPVersion version, const gchar *id)
 {
   if (!*id || (version == GST_RTSP_VERSION_2_0 && strlen (id) > 256))
     return FALSE;
   for (const gchar *p = id; *p; p++)
-    if (!g_ascii_isalnum (*p) && !strchr (version == GST_RTSP_VERSION_2_0 ? "$-_.+" : "-_.+", *p))
+    if (!g_ascii_isalnum (*p) && !strchr ("$-_.+", *p))
       return FALSE;
   return TRUE;
 }
@@ -253,7 +265,11 @@ setup_offers (GstRTSPMessage *request, GstRTSPVersion version)
               g_ptr_array_add (offers, offer);
               GstRTSPResult parsed = gst_rtsp_transport_parse_version (value, version, offer);
               g_free (value);
-              if (parsed != GST_RTSP_OK)
+              /* Send the complete offer. Only alternatives we can install
+               * participate in selection after the peer has chosen. */
+              if (parsed == GST_RTSP_ENOTIMPL || parsed == GST_RTSP_ERROR)
+                g_ptr_array_remove_index (offers, offers->len - 1);
+              else if (parsed != GST_RTSP_OK)
                 goto invalid;
               if (!*p)
                 break;
@@ -533,7 +549,7 @@ terminate (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
       gchar *id = session_header (client->version, message, NULL, NULL);
       RuntimeSession *session = lookup (client, id);
       gchar *reason = NULL;
-      if (!session || strcmp (uri, session->aggregate)
+      if (!session || !gst_rtsp_runtime_same_control (uri, session->aggregate)
           || gst_rtsp_message_get_header_by_name (message, "Terminate-Reason", &reason, 0)
                  != GST_RTSP_OK || !*reason)
         {

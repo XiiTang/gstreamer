@@ -1,5 +1,17 @@
 # Boundless patches
 
+## RTSP retirement and offer selection
+
+The private client uses the SDP control comparison for incoming TEARDOWN
+and accepts dollar signs in either Session version. It retains selectable
+alternatives independently of unsupported offers on the wire. Boundless
+rtsp/worker.rs relies on these choices for state and reply routing. Stock
+1.28.9 does not manage this schedule. A retired partial maintenance write
+keeps the admitted deadline and invalidates I/O on expiry without a second
+exchange result. The keepalive partial-frame test and rtsp_state socket
+tests exercise retirement, identifiers, timeout bounds and mixed offers.
+
+
 ## Match selected SDP fields and keep the RTP profile separate from feedback
 
 The private selector for Boundless rtsp/media.rs decodes SDP names and

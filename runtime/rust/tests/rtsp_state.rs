@@ -11,7 +11,7 @@ use std::{
 const ROOT: &str = "rtsp://localhost/media";
 const TRACK: &str = "rtsp://localhost/media/video";
 const OTHER: &str = "rtsp://localhost/media/audio";
-const ID: &str = "camera$1";
+const ID: &str = "session1";
 const TCP: &str = "RTP/AVP/TCP;unicast;interleaved=0-1";
 const UDP: &str = r#"RTP/AVP/UDP;unicast;dest_addr=":8000"/":8001""#;
 const LIMIT: Duration = Duration::from_secs(5);
@@ -106,8 +106,30 @@ fn setup_requires_one_complete_offer_before_installation() {
                     .is_err()
             );
         }
-        p.setup(TRACK, None, TCP, "session1", TCP).unwrap();
+        let id = "camera$1";
+        let session = [("Session", id)];
+        p.setup(TRACK, None, TCP, id, TCP).unwrap();
+        assert_eq!(p.client.state(id, TRACK).unwrap(), Some(TrackState::Ready));
+        p.exchange("PLAY", ROOT, &session, "Session: camera$1\r\n")
+            .unwrap();
+        assert_eq!(
+            p.client.state(id, TRACK).unwrap(),
+            Some(TrackState::Playing)
+        );
+        p.exchange("TEARDOWN", ROOT, &session, "").unwrap();
+        assert_eq!(p.client.state(id, TRACK).unwrap(), None);
+        assert!(
+            p.client
+                .request("PLAY", ROOT, &session, &[], LIMIT)
+                .0
+                .is_err()
+        );
     }
+    let mut peer = Peer::new(Version::V2);
+    let alternatives =
+        format!(r#"RTP/AVP/TCP;unicast;dest_addr=":9"/":9";setup=active;connection=new, {TCP}"#);
+    peer.setup(TRACK, None, &alternatives, ID, TCP).unwrap();
+    assert_eq!(peer.state(TRACK), Some(TrackState::Ready));
     for (offer, selection) in [
         (TCP, UDP),
         (UDP, "RTP/AVP/UDP;unicast;dest_addr=\":8000\";rtcp-mux"),

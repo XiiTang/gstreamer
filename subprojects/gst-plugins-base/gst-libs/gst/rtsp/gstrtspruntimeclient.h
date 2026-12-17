@@ -4,6 +4,7 @@
 #include <gst/rtsp/gstrtspconnection.h>
 #include <gst/rtsp/gstrtsptransport.h>
 G_BEGIN_DECLS
+gboolean gst_rtsp_runtime_same_control (const char *control, const char *track);
 gboolean gst_rtsp_runtime_session_id (GstRTSPVersion version, const gchar *id);
 
 typedef struct _GstRTSPRuntimeClient GstRTSPRuntimeClient;
