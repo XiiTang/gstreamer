@@ -76,13 +76,20 @@ fn selected_description_owns_caps_and_enforces_the_negotiated_track() {
     let body = b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=x\r\nt=0 0\r\na=control:track\r\nm=audio 0 RTP/AVP 0\r\n";
     let track = || Track {
         media: 0,
-        base_uri: "rtsp://localhost/media/",
+        base_uri: "RTSP://LOCALHOST/media/",
         uri: "rtsp://localhost/media/track",
         profile: "AVP",
         lower_transport: "tcp",
         record: false,
     };
     let selected = Selection::new(body, track(), &config).unwrap();
+    for uri in [
+        "rtsp://localhost/media/Track",
+        "rtsp://localhost/media/track/",
+        "rtsp://localhost/media/track?q=1",
+    ] {
+        assert!(Selection::new(body, Track { uri, ..track() }, &config).is_err());
+    }
     assert!(
         Selection::new(
             body,

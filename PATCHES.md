@@ -1,5 +1,13 @@
 # Boundless patches
 
+## Match SDP control authorities without case
+
+The private SDP selector compares a resolved control with the track
+prepared by Boundless rtsp/command.rs. Stock 1.28.9 does not make this
+binding decision. Fold scheme and authority only. The SDP selection test
+keeps path case, trailing slash and query distinct. Socket lifetime,
+cancellation and deadlines are unchanged.
+
 ## Bound the private RTSP 2.0 sequence
 
 Stock 1.28.9 increments a signed counter during serialization. The private
