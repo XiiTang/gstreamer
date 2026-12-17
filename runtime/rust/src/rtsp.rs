@@ -398,6 +398,23 @@ impl Rtsp {
     ) -> (Result<bool, Error>, Dispatch) {
         self.request_begin_with(method, uri, headers, body, None)
     }
+    /// Check the stable offer before acquiring credentials.
+    pub fn check_setup(&self, headers: &[(&str, &str)]) -> Result<(), Error> {
+        let headers = Headers::new(headers)?;
+        Error::check(unsafe {
+            ffi::gst_runtime_rtsp_setup_viable(
+                self.inner.0.as_ptr(),
+                headers.values.as_ptr(),
+                headers.values.len(),
+            )
+        })
+    }
+
+    /// A pending exchange or exhausted counter precludes target validation.
+    pub fn admits_request(&self) -> bool {
+        unsafe { ffi::gst_runtime_rtsp_request_admission(self.inner.0.as_ptr()) == 0 }
+    }
+
     fn authentication_ready(&self) -> Result<bool, Error> {
         let Some(auth) = self.authentication.as_ref() else {
             return Ok(true);

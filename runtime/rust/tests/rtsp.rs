@@ -20,6 +20,26 @@ fn request(server: &mut UnixStream) -> Vec<u8> {
     bytes
 }
 #[test]
+fn stable_setup_check_is_independent_of_request_admission() {
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
+    let ranges = ("Accept-Ranges", "npt");
+    let invalid = ("Transport", "not-a-transport");
+    let valid = ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1");
+    assert_eq!(client.check_setup(&[ranges, invalid]), Err(Error::INVALID));
+    client.check_setup(&[ranges, invalid, valid]).unwrap();
+    assert!(client.admits_request());
+    client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
+    assert!(
+        String::from_utf8(request(&mut peer))
+            .unwrap()
+            .contains("CSeq: 1")
+    );
+    assert!(!client.admits_request());
+    client.check_setup(&[ranges, valid]).unwrap();
+}
+
+#[test]
 fn opaque_owner_preserves_extensions_binary_and_negative_response() {
     for (version, wire) in [(Version::V1, "1.0"), (Version::V2, "2.0")] {
         let (stream, mut server) = UnixStream::pair().unwrap();

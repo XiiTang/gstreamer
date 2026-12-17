@@ -71,6 +71,19 @@ fields (GstRTSPMessage *message, const GstRuntimeHeader *headers, gsize count, c
   return GST_RTSP_OK;
 }
 
+int
+gst_runtime_rtsp_setup_viable (GstRuntimeRtsp *client, const GstRuntimeHeader *headers, gsize count)
+{
+  GstRTSPMessage message = { 0 };
+  GstRTSPResult result = gst_rtsp_message_init_request (&message, GST_RTSP_SETUP, "*");
+  if (result == GST_RTSP_OK)
+    result = fields (&message, headers, count, NULL, 0);
+  if (result == GST_RTSP_OK && !gst_rtsp_runtime_setup_viable (&message, client->version))
+    result = GST_RTSP_EINVAL;
+  gst_rtsp_message_unset (&message);
+  return result;
+}
+
 static int
 request_mode (GstRuntimeRtsp *client, const char *method, const char *uri,
               const GstRuntimeHeader *headers, gsize count, const guint8 *body, gsize length,

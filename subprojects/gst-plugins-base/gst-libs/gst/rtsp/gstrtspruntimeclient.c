@@ -346,6 +346,16 @@ assign_channels (GstRTSPRuntimeClient *client, const gchar *id, GstRTSPRange *ch
   return channels->max < 0 || !used[channels->max];
 }
 
+gboolean
+gst_rtsp_runtime_setup_viable (GstRTSPMessage *request, GstRTSPVersion version)
+{
+  GPtrArray *offers = setup_offers (request, version);
+  if (!offers)
+    return FALSE;
+  g_ptr_array_unref (offers);
+  return TRUE;
+}
+
 static gboolean
 aggregate_only (RuntimeSession *session)
 {

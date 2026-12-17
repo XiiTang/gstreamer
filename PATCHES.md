@@ -1,5 +1,14 @@
 # Boundless patches
 
+## RTSP preparation and admission
+
+Boundless rtsp/worker.rs checks SETUP before credential selection and
+distinguishes dispatch refusal from target mismatch. Expose the existing
+private offer and admission decisions without mutating session state.
+Stock 1.28.9 has neither adapter. The regression in runtime/rust/tests/rtsp.rs
+is stable_setup_check_is_independent_of_request_admission. Retire these
+entry points when the adapter provides prepared request admission.
+
 ## RTSP recording with an omitted SETUP mode
 
 MediaMTX accepts a 1.0 RECORD offer and omits mode from the response.
