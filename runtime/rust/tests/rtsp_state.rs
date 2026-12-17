@@ -206,7 +206,7 @@ fn successful_session_operations_require_the_echo() {
         let fields = [("Session", ID)];
         p.setup(TRACK, None, TCP, ID, TCP).unwrap();
         if method == "PAUSE" {
-            p.exchange("PLAY", TRACK, &fields, "Session: camera$1\r\n")
+            p.exchange("PLAY", TRACK, &fields, "Session: session1\r\n")
                 .unwrap();
         }
         let before = p.state(TRACK);
@@ -220,7 +220,7 @@ fn aggregate_controls_and_track_removal_follow_confirmed_scope() {
         for echo in [false, true] {
             let mut p = Peer::new(Version::V2);
             let fields = [("Session", ID)];
-            let session = "Session: camera$1\r\n";
+            let session = "Session: session1\r\n";
             p.setup(TRACK, None, TCP, ID, TCP).unwrap();
             p.setup(
                 OTHER,
