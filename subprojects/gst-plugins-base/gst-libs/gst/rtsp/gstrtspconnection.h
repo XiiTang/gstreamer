@@ -78,7 +78,7 @@ GstRTSPResult      gst_rtsp_connection_create_from_socket (GSocket * socket,
  * Receive remains cancellable after the first byte of a message. */
 GST_RTSP_API
 GstRTSPResult gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
-    GSocket *socket, guint body_limit, GstRTSPConnection **conn);
+    GSocket *socket, guint body_limit, guint32 initial_cseq, GstRTSPConnection **conn);
 GST_RTSP_API
 GBytes *gst_rtsp_connection_received_bytes (GstRTSPConnection *conn);
 GST_RTSP_API
@@ -86,7 +86,7 @@ gsize gst_rtsp_connection_written_bytes (const GstRTSPConnection *conn);
 GST_RTSP_API
 guint64 gst_rtsp_connection_write_boundary (const GstRTSPConnection *conn);
 GST_RTSP_API
-guint32 gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn);
+guint32 gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn, GstRTSPVersion version);
 
 /* Runtime supplied streams only: the result when a message body within the
  * reader's limits cannot be allocated, so the host is out of memory.

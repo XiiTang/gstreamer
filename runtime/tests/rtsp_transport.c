@@ -35,7 +35,7 @@ connection (int *peer, guint limit)
   g_assert_cmpint (gst_rtsp_url_parse ("rtsps://never-resolve.invalid:443/live", &url), ==,
                    GST_RTSP_OK);
   GstRTSPConnection *conn = NULL;
-  g_assert_cmpint (gst_rtsp_connection_create_runtime_client (url, socket, limit, &conn), ==,
+  g_assert_cmpint (gst_rtsp_connection_create_runtime_client (url, socket, limit, 1, &conn), ==,
                    GST_RTSP_OK);
   g_object_unref (socket);
   gst_rtsp_url_free (url);
@@ -58,13 +58,13 @@ roundtrip (GstRTSPVersion version, const char *text)
   GstRTSPConnection *conn = connection (&peer, 1024);
   GstRTSPMessage request = { 0 }, response = { 0 };
   g_assert_cmpint (gst_rtsp_connection_connect_usec (conn, 1), ==, GST_RTSP_EINVAL);
-  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn), ==, 1);
+  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn, GST_RTSP_VERSION_1_0), ==, 1);
   gst_rtsp_message_init_request (&request, GST_RTSP_OPTIONS,
                                  "rtsps://never-resolve.invalid:443/live");
   gst_rtsp_message_add_header_by_name (&request, "X-Test", "x\r\nInjected: value");
   g_assert_cmpint (gst_rtsp_connection_send_usec (conn, &request, 1000000), ==, GST_RTSP_EINVAL);
   g_assert_cmpuint (gst_rtsp_connection_written_bytes (conn), ==, 0);
-  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn), ==, 1);
+  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn, GST_RTSP_VERSION_1_0), ==, 1);
   gst_rtsp_message_remove_header_by_name (&request, "X-Test", -1);
   request.type_data.request.version = version;
   g_assert_cmpint (gst_rtsp_connection_send_usec (conn, &request, 1000000), ==, GST_RTSP_OK);
@@ -218,11 +218,11 @@ refused_request_keeps_cseq (void)
   gchar *pad = g_strnfill (65540, 'p');
   gst_rtsp_message_add_header_by_name (&request, "X-Pad", pad);
   g_free (pad);
-  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn), ==, 1);
+  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn, GST_RTSP_VERSION_1_0), ==, 1);
   g_assert_cmpint (gst_rtsp_connection_write_begin (conn, &request), ==, GST_RTSP_ENOMEM);
   g_assert_false (gst_rtsp_connection_write_pending (conn));
   g_assert_cmpuint (gst_rtsp_connection_written_bytes (conn), ==, 0);
-  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn), ==, 1);
+  g_assert_cmpuint (gst_rtsp_connection_next_cseq (conn, GST_RTSP_VERSION_1_0), ==, 1);
   gst_rtsp_message_remove_header_by_name (&request, "X-Pad", -1);
   for (guint sequence = 1; sequence <= 2; sequence++)
     {
@@ -403,7 +403,7 @@ explicit_state (GstRTSPVersion version)
   GstRTSPUrl *url = NULL;
   gst_rtsp_url_parse ("rtsp://never-resolve.invalid/live", &url);
   GstRTSPRuntimeClient *client = NULL;
-  g_assert_cmpint (gst_rtsp_runtime_client_new (url, socket, version, 1024, &client), ==,
+  g_assert_cmpint (gst_rtsp_runtime_client_new (url, socket, version, 1024, 1, &client), ==,
                    GST_RTSP_OK);
   g_object_unref (socket);
   gst_rtsp_url_free (url);
@@ -650,7 +650,7 @@ invalid_session_timeout (GstRTSPVersion version, const gchar *value)
   GstRTSPUrl *url = NULL;
   gst_rtsp_url_parse ("rtsp://never-resolve.invalid/live", &url);
   GstRTSPRuntimeClient *client = NULL;
-  g_assert_cmpint (gst_rtsp_runtime_client_new (url, socket, version, 1024, &client), ==,
+  g_assert_cmpint (gst_rtsp_runtime_client_new (url, socket, version, 1024, 1, &client), ==,
                    GST_RTSP_OK);
   g_object_unref (socket);
   gst_rtsp_url_free (url);

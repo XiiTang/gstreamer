@@ -44,10 +44,13 @@ struct Fixture {
     calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 fn connected(version: Version, wire: &str) -> Fixture {
+    connected_at(version, wire, 1)
+}
+fn connected_at(version: Version, wire: &str, initial: u32) -> Fixture {
     let (client, mut peer) = UnixStream::pair().unwrap();
     peer.set_read_timeout(Some(BUDGET)).unwrap();
     peer.set_write_timeout(Some(BUDGET)).unwrap();
-    let mut native = Rtsp::from_stream(client.into(), URI, version, 4096).unwrap();
+    let mut native = Rtsp::from_stream_at(client.into(), URI, version, 4096, initial).unwrap();
     native
         .request(
             "SETUP",
@@ -400,5 +403,59 @@ fn selected_supply_obeys_cancellation_replacement_and_original_deadline() {
             reply(&mut peer, wire, sequence(&sent), "");
             native.receive(BUDGET).0.unwrap();
         }
+    }
+}
+
+#[test]
+fn last_cseq_preserves_the_challenge_and_stops_new_writes() {
+    for mode in ["ordinary", "digest", "maintenance"] {
+        let Fixture {
+            mut native,
+            mut peer,
+            clock,
+            ..
+        } = connected_at(Version::V2, "2.0", 999_999_998);
+        native.request("OPTIONS", URI, &[], &[], BUDGET).0.unwrap();
+        let last = request(&mut peer);
+        assert_eq!(sequence(&last), "999999999");
+        if mode == "digest" {
+            peer.write_all(b"RTSP/2.0 401 Unauthorized\r\nCSeq: 999999999\r\nWWW-Authenticate: Digest realm=\"camera\",nonce=\"one\",algorithm=SHA-256,qop=\"auth\"\r\n\r\n").unwrap();
+            let (result, message) = native.receive(BUDGET);
+            result.unwrap();
+            assert_eq!(message.status, 401);
+            assert!(
+                message
+                    .authentication
+                    .is_none_or(|a| a.answered_by.is_none())
+            );
+        } else {
+            reply(&mut peer, "2.0", sequence(&last), "");
+            native.receive(BUDGET).0.unwrap();
+            if mode == "ordinary" {
+                let (result, dispatch) = native.request("OPTIONS", URI, &[], &[], BUDGET);
+                assert_eq!(result, Err(Error::INVALID));
+                assert!(!dispatch.may_have_been_sent);
+            } else {
+                let _cycle = native
+                    .configure_keepalive("s", Some(configuration()))
+                    .unwrap();
+                *clock.lock().unwrap() += Duration::from_secs(1);
+                let event = native
+                    .maintain(|_| Some(Ok(credential("scheduled"))))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(event.sequence, None);
+                assert!(matches!(
+                    event.kind,
+                    KeepaliveEventKind::Rejected {
+                        error: Error::INVALID
+                    }
+                ));
+            }
+        }
+        drop(native);
+        let mut rest = Vec::new();
+        peer.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty());
     }
 }

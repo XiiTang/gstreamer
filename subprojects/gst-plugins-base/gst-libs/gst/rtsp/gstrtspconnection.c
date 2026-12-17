@@ -471,7 +471,7 @@ gst_rtsp_connection_create (const GstRTSPUrl * url, GstRTSPConnection ** conn)
 
 GstRTSPResult
 gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
-    GSocket *socket, guint body_limit, GstRTSPConnection **conn)
+    GSocket *socket, guint body_limit, guint32 initial_cseq, GstRTSPConnection **conn)
 {
   GstRTSPConnection *value;
   GstRTSPResult result;
@@ -484,6 +484,7 @@ gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
   if (result != GST_RTSP_OK)
     return result;
   value->runtime_io = TRUE;
+  value->cseq = initial_cseq;
   value->server = FALSE;
   value->manual_http = TRUE;
   value->remember_session_id = FALSE;
@@ -517,10 +518,10 @@ gst_rtsp_connection_written_bytes (const GstRTSPConnection *conn)
 }
 
 guint32
-gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn)
+gst_rtsp_connection_next_cseq (const GstRTSPConnection *conn, GstRTSPVersion version)
 {
-  g_return_val_if_fail (conn && conn->runtime_io, 0);
-  return conn->cseq <= G_MAXINT32 ? (guint32) conn->cseq : 0;
+  gint64 maximum = version == GST_RTSP_VERSION_2_0 ? 999999999 : G_MAXINT32;
+  return conn->cseq <= maximum ? (guint32) conn->cseq : 0;
 }
 
 void
@@ -2054,7 +2055,8 @@ serialize_message (GstRTSPConnection * conn, GstRTSPMessage * message,
 
   switch (message->type) {
     case GST_RTSP_MESSAGE_REQUEST:
-      if (conn->cseq > G_MAXINT32)
+      if (conn->runtime_io ? !gst_rtsp_connection_next_cseq (conn, message->type_data.request.version)
+          : conn->cseq > G_MAXINT32)
         return FALSE;
       str = g_string_new ("");
 

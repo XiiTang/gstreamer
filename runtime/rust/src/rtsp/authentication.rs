@@ -73,7 +73,6 @@ impl Authorized {
 
 struct InFlight {
     sent: Sent,
-    sequence: u32,
     proof: Option<ServerProof>,
 }
 
@@ -232,28 +231,23 @@ impl Authentication {
             kept: Some((sent, proof)),
         })
     }
-    /// The request just begun as `sequence` is in flight. True when it is
+    /// The request just begun is in flight. True when it is
     /// a Digest request, whose final response [`Self::received`] must accept
     /// before it changes any state.
-    pub(super) fn dispatched(&mut self, request: Authorized, sequence: u32) -> bool {
-        self.in_flight = request.kept.map(|(sent, proof)| InFlight {
-            sent,
-            sequence,
-            proof,
-        });
+    pub(super) fn dispatched(&mut self, request: Authorized) -> bool {
+        self.in_flight = request.kept.map(|(sent, proof)| InFlight { sent, proof });
         self.in_flight.is_some()
     }
     /// Takes a complete response to the request in flight. A 401 offering a
     /// Digest challenge to a request not yet answered makes it due again and
     /// names the CSeq it will be sent as; a reply to a Digest answer must
     /// carry no proof that fails.
-    pub(super) fn received(&mut self, message: &mut Message) -> Result<(), Error> {
-        let Some(InFlight {
-            sent,
-            sequence,
-            proof,
-        }) = self.in_flight.take()
-        else {
+    pub(super) fn received(
+        &mut self,
+        message: &mut Message,
+        next: Option<std::num::NonZeroU32>,
+    ) -> Result<(), Error> {
+        let Some(InFlight { sent, proof }) = self.in_flight.take() else {
             return Ok(());
         };
         if message.status == 401 {
@@ -267,7 +261,7 @@ impl Authentication {
             if self.session.challenged(challenges).is_err() || sent.answered {
                 return Ok(());
             }
-            let Some(next) = sequence.checked_add(1) else {
+            let Some(next) = next.map(std::num::NonZeroU32::get) else {
                 return Ok(());
             };
             self.due = Some((
@@ -357,7 +351,7 @@ mod generation_tests {
         let first = auth
             .request("OPTIONS", "rtsp://camera/test", &[], &[], None)
             .unwrap();
-        assert!(auth.dispatched(first, 1));
+        assert!(auth.dispatched(first));
         *current.lock().unwrap() = "second".into();
         let mut challenge = Message {
             kind: 2,
@@ -375,7 +369,8 @@ mod generation_tests {
                 b"Digest realm=\"camera\",nonce=\"one\",algorithm=SHA-256,qop=\"auth\"".to_vec(),
             )],
         };
-        auth.received(&mut challenge).unwrap();
+        auth.received(&mut challenge, std::num::NonZeroU32::new(2))
+            .unwrap();
         let (answer, _) = auth.take_due().unwrap().unwrap();
         let sent = answer.kept().unwrap();
         let Credential::Digest { password, .. } = &sent.credential else {

@@ -140,6 +140,16 @@ impl Rtsp {
         version: Version,
         body_limit: u32,
     ) -> Result<Self, Error> {
+        Self::from_stream_at(stream, uri, version, body_limit, 1)
+    }
+    #[cfg(unix)]
+    fn from_stream_at(
+        stream: std::os::fd::OwnedFd,
+        uri: &str,
+        version: Version,
+        body_limit: u32,
+        initial_cseq: u32,
+    ) -> Result<Self, Error> {
         use std::os::fd::AsRawFd;
         initialize();
         let uri = text(uri)?;
@@ -154,6 +164,7 @@ impl Rtsp {
                     Version::V2 => 2,
                 },
                 body_limit,
+                initial_cseq,
                 &mut output,
                 &mut taken,
             )
@@ -192,6 +203,7 @@ impl Rtsp {
                     Version::V2 => 2,
                 },
                 body_limit,
+                1,
                 &mut output,
                 &mut taken,
             )
@@ -259,7 +271,10 @@ impl Rtsp {
             return Ok(());
         }
         let held = auth.holds();
-        if let Err(error) = auth.received(message) {
+        let next = std::num::NonZeroU32::new(unsafe {
+            ffi::gst_runtime_rtsp_next_cseq(self.inner.0.as_ptr())
+        });
+        if let Err(error) = auth.received(message, next) {
             unsafe { ffi::gst_runtime_rtsp_invalidate(self.inner.0.as_ptr()) };
             return Err(error);
         }
@@ -310,7 +325,7 @@ impl Rtsp {
                 Err((dispatch, Error::INVALID))
             }
             Ok(true) => {
-                let digest = auth.dispatched(request, sequence);
+                let digest = auth.dispatched(request);
                 auth.writing = true;
                 self.hold(digest).map_err(|error| (dispatch, error))
             }
@@ -402,11 +417,7 @@ impl Rtsp {
         };
         let (result, dispatch) = self.begin(method, uri, &request.headers(), body);
         if matches!(result, Ok(true)) {
-            let digest = self
-                .authentication
-                .as_mut()
-                .unwrap()
-                .dispatched(request, dispatch.sequence);
+            let digest = self.authentication.as_mut().unwrap().dispatched(request);
             if let Err(error) = self.hold(digest) {
                 return (Err(error), dispatch);
             }

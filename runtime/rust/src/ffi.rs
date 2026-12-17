@@ -110,11 +110,13 @@ unsafe extern "C" {
         uri: *const c_char,
         view: *mut TransportView,
     ) -> c_int;
+    pub fn gst_runtime_rtsp_next_cseq(client: *mut c_void) -> u32;
     pub fn gst_runtime_rtsp_new(
         uri: *const c_char,
         fd: c_int,
         version: c_int,
         limit: u32,
+        initial_cseq: u32,
         out: *mut *mut c_void,
         taken: *mut c_int,
     ) -> c_int;

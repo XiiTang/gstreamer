@@ -182,7 +182,7 @@ session_header (GstRTSPMessage *message, guint64 *timeout_seconds, gboolean *exp
 }
 GstRTSPResult
 gst_rtsp_runtime_client_new (const GstRTSPUrl *url, GSocket *socket, GstRTSPVersion version,
-                             guint limit, GstRTSPRuntimeClient **output)
+                             guint limit, guint32 initial_cseq, GstRTSPRuntimeClient **output)
 {
   g_return_val_if_fail (output && url, GST_RTSP_EINVAL);
   *output = NULL;
@@ -190,7 +190,7 @@ gst_rtsp_runtime_client_new (const GstRTSPUrl *url, GSocket *socket, GstRTSPVers
     return GST_RTSP_EINVAL;
   GstRTSPRuntimeClient *client = g_new0 (GstRTSPRuntimeClient, 1);
   GstRTSPResult result
-      = gst_rtsp_connection_create_runtime_client (url, socket, limit, &client->connection);
+      = gst_rtsp_connection_create_runtime_client (url, socket, limit, initial_cseq, &client->connection);
   if (result != GST_RTSP_OK)
     {
       g_free (client);
@@ -202,13 +202,18 @@ gst_rtsp_runtime_client_new (const GstRTSPUrl *url, GSocket *socket, GstRTSPVers
   *output = client;
   return GST_RTSP_OK;
 }
+guint32
+gst_rtsp_runtime_client_next_cseq (GstRTSPRuntimeClient *client)
+{
+  return gst_rtsp_connection_next_cseq (client->connection, client->version);
+}
 /* Writer admission precedes credential acquisition and request construction. */
 int
 gst_rtsp_runtime_client_request_admission (GstRTSPRuntimeClient *client)
 {
   if (client && gst_rtsp_connection_write_pending (client->connection))
     return 1;
-  if (!client || client->pending || client->unknown)
+  if (!client || client->pending || client->unknown || !gst_rtsp_runtime_client_next_cseq (client))
     return GST_RTSP_EINVAL;
   return GST_RTSP_OK;
 }
@@ -278,12 +283,7 @@ request_mode (GstRTSPRuntimeClient *client, GstRTSPMessage *request, gint64 time
           return capacity;
         }
     }
-  guint32 sequence = gst_rtsp_connection_next_cseq (client->connection);
-  if (!sequence)
-    {
-      g_free (id);
-      return GST_RTSP_EINVAL;
-    }
+  guint32 sequence = gst_rtsp_runtime_client_next_cseq (client);
   client->method = method;
   client->uri = g_strdup (request->type_data.request.uri);
   client->session = id;

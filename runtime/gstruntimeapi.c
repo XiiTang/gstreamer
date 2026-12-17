@@ -19,7 +19,7 @@ gst_runtime_initialize (void)
 }
 
 int
-gst_runtime_rtsp_new (const char *uri, int fd, int version, guint body_limit,
+gst_runtime_rtsp_new (const char *uri, int fd, int version, guint body_limit, guint32 initial_cseq,
                       GstRuntimeRtsp **output, int *fd_taken)
 {
   *output = NULL;
@@ -41,7 +41,7 @@ gst_runtime_rtsp_new (const char *uri, int fd, int version, guint body_limit,
   *fd_taken = TRUE;
   GstRuntimeRtsp *client = g_new0 (GstRuntimeRtsp, 1);
   client->version = version == 1 ? GST_RTSP_VERSION_1_0 : GST_RTSP_VERSION_2_0;
-  result = gst_rtsp_runtime_client_new (url, socket, client->version, body_limit, &client->client);
+  result = gst_rtsp_runtime_client_new (url, socket, client->version, body_limit, initial_cseq, &client->client);
   gst_rtsp_url_free (url);
   g_object_unref (socket);
   if (result == GST_RTSP_OK)
@@ -331,6 +331,12 @@ int
 gst_runtime_rtsp_take_response (GstRuntimeRtsp *client, GstRuntimeRtspMessage *message)
 {
   return gst_rtsp_runtime_client_take_response (client->client, &message->message);
+}
+
+guint32
+gst_runtime_rtsp_next_cseq (GstRuntimeRtsp *client)
+{
+  return gst_rtsp_runtime_client_next_cseq (client->client);
 }
 
 int

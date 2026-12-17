@@ -1,5 +1,14 @@
 # Boundless patches
 
+## Bound the private RTSP 2.0 sequence
+
+Stock 1.28.9 increments a signed counter during serialization. The private
+counter already refuses exhaustion before writing. Apply RFC 7826's nine
+digit bound there and expose the same decision to Digest so Boundless
+rtsp/worker.rs keeps the last 401 when no retry can start. No timeout,
+cancellation or close changes. The keepalive socket tests start near the
+limit and exercise ordinary, challenged and scheduled requests.
+
 ## Distinguish RTSP preparation expiry from a pending reply
 
 Stock 1.28.9 has no per-session maintenance scheduler. The private scheduler

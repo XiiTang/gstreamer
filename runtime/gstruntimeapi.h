@@ -38,7 +38,7 @@ void gst_runtime_initialize (void);
 /* Takes ownership of fd after g_socket_new_from_fd succeeds. The Rust owner
  * transfers a duplicated, connected local stream, never a remote address. */
 GST_API
-int gst_runtime_rtsp_new (const char *uri, int fd, int version, guint body_limit,
+int gst_runtime_rtsp_new (const char *uri, int fd, int version, guint body_limit, guint32 initial_cseq,
                           GstRuntimeRtsp **result, int *fd_taken);
 GST_API
 int gst_runtime_rtsp_request (GstRuntimeRtsp *client, const char *method, const char *uri,
@@ -98,6 +98,7 @@ int gst_runtime_rtsp_send_data_begin (GstRuntimeRtsp *client, guint8 channel, co
 GST_API void gst_runtime_rtsp_invalidate (GstRuntimeRtsp *client);
 GST_API int gst_runtime_rtsp_hold_response (GstRuntimeRtsp *client);
 GST_API int gst_runtime_rtsp_take_response (GstRuntimeRtsp *client, GstRuntimeRtspMessage *message);
+GST_API guint32 gst_runtime_rtsp_next_cseq (GstRuntimeRtsp *client);
 GST_API int gst_runtime_rtsp_request_admission (GstRuntimeRtsp *client);
 GST_API int gst_runtime_rtsp_request_ready (GstRuntimeRtsp *client);
 GST_API int gst_runtime_rtsp_session_active (GstRuntimeRtsp *client, const char *session);
