@@ -1,5 +1,17 @@
 # Boundless patches
 
+## Preserve Digest counts on retry discard
+
+http-auth 73ddc424 counts an answer when generated. The private RTSP
+client can still discard it before admission in Boundless
+src/protocols/rtsp/worker.rs. Re-adopt the same challenge on discard or
+unsent serialization refusal so the first transmitted answer uses count
+one. Stock 1.28.9 lacks this split writer. Remove the saved fields when
+Digest generation supports deferred counting. Run
+peer_retirement_cancels_a_staged_digest_keepalive and Boundless
+peer_retirement_discards_deferred_digest_before_admission and
+a_digest_retry_over_the_native_limit_answers_its_request.
+
 ## Cancel an unwritten Digest retry on peer retirement
 
 A 2.0 TEARDOWN or REDIRECT can retire the exchange between serialization

@@ -96,7 +96,7 @@ pub(super) struct Authentication {
     in_flight: Option<InFlight>,
     /// The Digest request to send again once the writer is free, and the CSeq
     /// its 401 said it is sent as.
-    due: Option<(Sent, u32)>,
+    due: Option<(Sent, u32, Vec<String>)>,
     /// The request sent again is being written.
     pub(super) writing: Option<super::RetryWrite>,
 }
@@ -106,7 +106,7 @@ impl Authentication {
         if sequence != 0 {
             self.in_flight = None;
         }
-        if let Some((sent, _)) = &self.due
+        if let Some((sent, _, _)) = &self.due
             && (scope == "*"
                 || sent.headers.iter().any(|(key, value)| {
                     key.eq_ignore_ascii_case("Session") && value.trim() == scope
@@ -273,7 +273,7 @@ impl Authentication {
                 .iter()
                 .filter(|(name, _)| name.eq_ignore_ascii_case(b"www-authenticate"))
                 .filter_map(|(_, value)| std::str::from_utf8(value).ok());
-            if self.session.challenged(challenges).is_err() || sent.answered {
+            if self.session.challenged(challenges.clone()).is_err() || sent.answered {
                 return Ok(());
             }
             let Some(next) = next.map(std::num::NonZeroU32::get) else {
@@ -285,6 +285,7 @@ impl Authentication {
                     ..sent
                 },
                 next,
+                challenges.map(str::to_owned).collect(),
             ));
             message.authentication = Some(Observation {
                 answered_by: Some(next),
@@ -309,14 +310,25 @@ impl Authentication {
         proven.map(drop).map_err(|_| Error::AUTHENTICATION)
     }
     /// The request due again, answered now, and the CSeq it must be sent as.
-    pub(super) fn take_due(&mut self) -> Option<Result<(Authorized, u32), Error>> {
-        let (sent, sequence) = self.due.take()?;
-        Some(self.digest(sent).map(|request| (request, sequence)))
+    pub(super) fn take_due(&mut self) -> Option<Result<(Authorized, u32, Vec<String>), Error>> {
+        let (sent, sequence, challenges) = self.due.take()?;
+        Some(
+            self.digest(sent)
+                .map(|request| (request, sequence, challenges)),
+        )
+    }
+    // Only a fresh 401 creates a retry. Before its first write, re-adopting
+    // those same fields restores the nonce with no requests counted.
+    pub(super) fn unspent(&mut self, challenges: &[String]) {
+        self.session
+            .challenged(challenges.iter().map(String::as_str))
+            .expect("previously adopted challenge");
     }
     /// The writer was occupied: the request stays due.
-    pub(super) fn keep_due(&mut self, request: Authorized, sequence: u32) {
+    pub(super) fn keep_due(&mut self, request: Authorized, sequence: u32, challenges: Vec<String>) {
         let (sent, _) = request.kept.expect("a due request is kept");
-        self.due = Some((sent, sequence));
+        self.unspent(&challenges);
+        self.due = Some((sent, sequence, challenges));
     }
 }
 
@@ -388,7 +400,7 @@ mod generation_tests {
         };
         auth.received(&mut challenge, std::num::NonZeroU32::new(2))
             .unwrap();
-        let (answer, _) = auth.take_due().unwrap().unwrap();
+        let (answer, _, _) = auth.take_due().unwrap().unwrap();
         let sent = answer.kept().unwrap();
         let Credential::Digest { password, .. } = &sent.credential else {
             panic!("Digest")

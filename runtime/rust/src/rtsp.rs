@@ -16,9 +16,8 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum RetryWrite {
-    Staged,
+    Staged(Vec<String>),
     Started,
 }
 
@@ -304,12 +303,14 @@ impl Rtsp {
                 // just before this receive. It has no drain until first poll.
                 if sequence != 0
                     && let Some(auth) = self.authentication.as_mut()
-                    && auth.writing == Some(RetryWrite::Staged)
+                    && matches!(auth.writing, Some(RetryWrite::Staged(_)))
                 {
                     if unsafe { ffi::gst_runtime_rtsp_discard_retry(self.inner.0.as_ptr()) } == 0 {
                         return Err(Error::INVALID);
                     }
-                    auth.writing = None;
+                    if let Some(RetryWrite::Staged(challenges)) = auth.writing.take() {
+                        auth.unspent(&challenges);
+                    }
                 }
                 self.keepalives
                     .terminate(scope, self.authentication.as_mut());
@@ -369,7 +370,7 @@ impl Rtsp {
         else {
             return Ok(());
         };
-        let (request, sequence) = due.map_err(|error| (Dispatch::default(), error))?;
+        let (request, sequence, challenges) = due.map_err(|error| (Dispatch::default(), error))?;
         let sent = request.kept().expect("a due request is kept");
         let (result, dispatch) =
             self.begin(&sent.method, &sent.uri, &request.headers(), &sent.body);
@@ -382,16 +383,18 @@ impl Rtsp {
             }
             Ok(true) => {
                 let digest = auth.dispatched(request);
-                auth.writing = Some(RetryWrite::Staged);
+                auth.writing = Some(RetryWrite::Staged(challenges));
                 self.hold(digest).map_err(|error| (dispatch, error))
             }
             Ok(false) => {
-                auth.keep_due(request, sequence);
+                auth.keep_due(request, sequence, challenges);
                 Ok(())
             }
             Err(error) => {
                 if dispatch.may_have_been_sent {
                     unsafe { ffi::gst_runtime_rtsp_invalidate(inner) };
+                } else {
+                    auth.unspent(&challenges);
                 }
                 Err((dispatch, error))
             }

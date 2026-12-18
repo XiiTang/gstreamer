@@ -639,6 +639,12 @@ fn peer_retirement_cancels_a_staged_digest_keepalive() {
             .unwrap();
         assert_eq!(sequence(&request(&mut peer)), "7");
         native.request("OPTIONS", URI, &[], &[], BUDGET).0.unwrap();
-        assert_eq!(sequence(&request(&mut peer)), "3");
+        let options = request(&mut peer);
+        assert_eq!(sequence(&options), "3");
+        let auth = options
+            .lines()
+            .find_map(|line| line.strip_prefix("Authorization: Digest "))
+            .unwrap();
+        assert!(auth.contains("nonce=\"one\"") && auth.contains("nc=00000001"));
     }
 }

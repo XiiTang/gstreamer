@@ -312,7 +312,8 @@ impl State {
             // is in the writer, transfer that frame to the same bounded
             // drain as the original request. answer_step must leave it alone.
             if pending.writing
-                || auth.is_some_and(|a| a.writing.take() == Some(super::RetryWrite::Started))
+                || auth
+                    .is_some_and(|a| matches!(a.writing.take(), Some(super::RetryWrite::Started)))
             {
                 self.draining = Some((pending.deadline, pending.dispatch));
             }
