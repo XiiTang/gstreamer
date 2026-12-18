@@ -841,3 +841,38 @@ fn preview_does_not_replace_the_writer_and_redirect_ends_pending_setup() {
     result.unwrap();
     assert_eq!(message.termination, Some(1));
 }
+
+#[test]
+fn request_session_evidence_keeps_field_boundaries() {
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
+    let fields = [
+        ("Accept-Ranges", "npt"),
+        ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1"),
+    ];
+    client
+        .request("SETUP", URI, &fields, &[], SECOND)
+        .0
+        .unwrap();
+    request(&mut peer);
+    peer.write_all(b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nSession: s\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n").unwrap();
+    client.receive(SECOND).0.unwrap();
+    for extra in ["Session: t\r\n", ""] {
+        peer.write_all(
+            format!("TEARDOWN {URI} RTSP/2.0\r\nCSeq: 8\r\nSession: s;timeout=60\r\n{extra}\r\n")
+                .as_bytes(),
+        )
+        .unwrap();
+        let (result, message) = client.receive(SECOND);
+        result.unwrap();
+        let fields: Vec<_> = message
+            .headers
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(b"Session"))
+            .collect();
+        assert_eq!(fields[0].1, b"s;timeout=60");
+        assert_eq!(fields.len(), if extra.is_empty() { 1 } else { 2 });
+        assert_eq!(message.termination, extra.is_empty().then_some(0));
+        assert_eq!(client.has_sessions(), !extra.is_empty());
+    }
+}

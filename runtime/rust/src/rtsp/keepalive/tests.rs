@@ -444,6 +444,13 @@ fn last_cseq_preserves_the_challenge_and_stops_new_writes() {
             reply(&mut peer, "2.0", sequence(&last), "");
             native.receive(BUDGET).0.unwrap();
             if mode == "ordinary" {
+                assert!(!native.admits_request());
+                for method in ["PLAY", "TEARDOWN"] {
+                    let (result, dispatch) =
+                        native.request(method, URI, &[("Session", "s")], &[], BUDGET);
+                    assert_eq!(result, Err(Error::INVALID));
+                    assert!(!dispatch.may_have_been_sent);
+                }
                 let (result, dispatch) = native.request("OPTIONS", URI, &[], &[], BUDGET);
                 assert_eq!(result, Err(Error::INVALID));
                 assert!(!dispatch.may_have_been_sent);

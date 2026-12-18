@@ -1,5 +1,17 @@
 # Boundless patches
 
+## Preserve request Session parameters in the private reader
+
+The stock 1.28.9 request reader intends to discard parameters after a
+semicolon. Boundless rtsp/worker.rs needs the whole field for events and
+rtsp/answers.rs needs one ID for the reply. Keep each Session line intact
+on runtime connections. The stock path keeps its original parsing. This
+does not change timeouts or install request parameters. Retire the switch
+when the public reader can return the complete field. Run
+request_session_evidence_keeps_field_boundaries in runtime/rust/tests/rtsp.rs.
+The keepalive test last_cseq_preserves_the_challenge_and_stops_new_writes
+also checks request admission on an exhausted live Session.
+
 ## RTSP retirement and response preparation
 
 Boundless rtsp/worker.rs retires inbound 2.0 TEARDOWN by target and ID

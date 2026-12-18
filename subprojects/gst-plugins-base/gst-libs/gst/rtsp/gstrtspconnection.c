@@ -2667,7 +2667,7 @@ parse_request_line (guint8 * buffer, GstRTSPMessage * msg)
 
 /* parsing lines means reading a Key: Value pair */
 static GstRTSPResult
-parse_line (guint8 * buffer, GstRTSPMessage * msg)
+parse_line (guint8 * buffer, GstRTSPMessage * msg, gboolean runtime_io)
 {
   GstRTSPHeaderField field;
   gchar *line = (gchar *) buffer;
@@ -2763,7 +2763,10 @@ parse_line (guint8 * buffer, GstRTSPMessage * msg)
       next_value++;
     }
 
-    if (msg->type == GST_RTSP_MESSAGE_REQUEST && field == GST_RTSP_HDR_SESSION) {
+    /* The private reader exposes the complete Session field. Its client
+     * extracts the ID for attribution without losing parameter evidence. */
+    if (!runtime_io && msg->type == GST_RTSP_MESSAGE_REQUEST
+        && field == GST_RTSP_HDR_SESSION) {
       /* The timeout parameter is only allowed in a session response header
        * but some clients send it as part of the session request header.
        * Ignore everything from the semicolon to the end of the line. */
@@ -3022,7 +3025,7 @@ build_next (GstRTSPBuilder * builder, GstRTSPMessage * message,
           }
         } else {
           /* else just parse the line */
-          res = parse_line (builder->buffer, message);
+          res = parse_line (builder->buffer, message, conn->runtime_io);
           if (res != GST_RTSP_OK)
             builder->status = res;
         }
