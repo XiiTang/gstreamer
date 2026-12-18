@@ -369,6 +369,7 @@ mod generation_tests {
         assert!(auth.dispatched(first));
         *current.lock().unwrap() = "second".into();
         let mut challenge = Message {
+            unsupported: false,
             termination: None,
             kind: 2,
             status: 401,

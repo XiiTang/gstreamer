@@ -857,6 +857,23 @@ fn request_session_evidence_keeps_field_boundaries() {
     request(&mut peer);
     peer.write_all(b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nSession: s\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n").unwrap();
     client.receive(SECOND).0.unwrap();
+    for method in ["TEARDOWN", "REDIRECT"] {
+        let session = if method == "TEARDOWN" {
+            "Session: s\r\n"
+        } else {
+            ""
+        };
+        peer.write_all(
+            format!("{method} {URI} RTSP/2.0\r\nCSeq: 7\r\n{session}Require: example.bad\r\n\r\n")
+                .as_bytes(),
+        )
+        .unwrap();
+        let (result, message) = client.receive(SECOND);
+        result.unwrap();
+        assert!(message.unsupported);
+        assert_eq!(message.termination, None);
+        assert!(client.has_sessions());
+    }
     for extra in ["Session: t\r\n", ""] {
         peer.write_all(
             format!("TEARDOWN {URI} RTSP/2.0\r\nCSeq: 8\r\nSession: s;timeout=60\r\n{extra}\r\n")

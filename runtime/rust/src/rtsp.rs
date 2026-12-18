@@ -34,7 +34,9 @@ pub struct Dispatch {
 }
 #[derive(Debug)]
 pub struct Message {
-    /// A server TEARDOWN took effect. Zero means no outstanding CSeq ended.
+    /// A required feature prevents dispatch, including peer termination.
+    pub unsupported: bool,
+    /// TEARDOWN or REDIRECT took effect. Zero means no outstanding CSeq ended.
     pub termination: Option<u32>,
     pub kind: i32,
     pub status: i32,
@@ -144,6 +146,16 @@ impl Rtsp {
         body_limit: u32,
     ) -> Result<Self, Error> {
         Self::from_stream_at(stream, uri, version, body_limit, 1)
+    }
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn from_test_stream_at(
+        stream: std::os::fd::OwnedFd,
+        uri: &str,
+        version: Version,
+        body_limit: u32,
+        initial_cseq: u32,
+    ) -> Result<Self, Error> {
+        Self::from_stream_at(stream, uri, version, body_limit, initial_cseq)
     }
     #[cfg(unix)]
     fn from_stream_at(
@@ -269,8 +281,15 @@ impl Rtsp {
     ) -> Result<(), Error> {
         if message.kind == 1 {
             let mut sequence = 0;
-            let scope =
-                unsafe { ffi::gst_runtime_rtsp_termination(self.inner.0.as_ptr(), &mut sequence) };
+            let mut unsupported = 0;
+            let scope = unsafe {
+                ffi::gst_runtime_rtsp_termination(
+                    self.inner.0.as_ptr(),
+                    &mut sequence,
+                    &mut unsupported,
+                )
+            };
+            message.unsupported = unsupported != 0;
             if !scope.is_null() {
                 let scope = unsafe { CStr::from_ptr(scope) }
                     .to_str()
@@ -944,6 +963,7 @@ impl NativeMessage {
             ));
         }
         Message {
+            unsupported: false,
             termination: None,
             kind: view.kind,
             status: view.status,

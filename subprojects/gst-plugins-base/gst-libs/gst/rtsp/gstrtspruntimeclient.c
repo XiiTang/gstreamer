@@ -40,6 +40,7 @@ struct _GstRTSPRuntimeClient
   guint32 cseq;
   GstRTSPMethod method;
   gchar *termination;
+  gboolean unsupported;
   guint32 terminated_cseq;
   GPtrArray *offers;
   gchar *uri, *session;
@@ -597,8 +598,9 @@ gst_rtsp_runtime_client_has_sessions (GstRTSPRuntimeClient *client)
 }
 
 const gchar *
-gst_rtsp_runtime_client_termination (GstRTSPRuntimeClient *client, guint32 *sequence)
+gst_rtsp_runtime_client_termination (GstRTSPRuntimeClient *client, guint32 *sequence, gboolean *unsupported)
 {
+  *unsupported = client->unsupported;
   *sequence = client->terminated_cseq;
   return client->termination;
 }
@@ -616,6 +618,12 @@ receive_result (GstRTSPRuntimeClient *client, GstRTSPMessage *message, GstRTSPRe
         return unknown (client, GST_RTSP_EPARSE);
       g_clear_pointer (&client->termination, g_free);
       client->terminated_cseq = 0;
+      /* The private client implements no optional feature tags. RFC 7826
+       * section 11 precludes applying a request we must refuse. */
+      client->unsupported = gst_rtsp_message_get_header (message,
+          GST_RTSP_HDR_REQUIRE, NULL, 0) == GST_RTSP_OK;
+      if (client->unsupported)
+        return GST_RTSP_OK;
       if (client->version == GST_RTSP_VERSION_2_0
           && (message->type_data.request.method == GST_RTSP_TEARDOWN
               || message->type_data.request.method == GST_RTSP_REDIRECT))

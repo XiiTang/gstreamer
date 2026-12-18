@@ -405,7 +405,7 @@ gst_runtime_rtsp_session_id (GstRuntimeRtsp *client, const gchar *id)
 }
 
 const gchar *
-gst_runtime_rtsp_termination (GstRuntimeRtsp *client, guint32 *sequence)
+gst_runtime_rtsp_termination (GstRuntimeRtsp *client, guint32 *sequence, gboolean *unsupported)
 {
-  return gst_rtsp_runtime_client_termination (client->client, sequence);
+  return gst_rtsp_runtime_client_termination (client->client, sequence, unsupported);
 }

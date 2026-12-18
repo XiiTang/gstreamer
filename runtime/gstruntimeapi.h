@@ -39,7 +39,7 @@ void gst_runtime_initialize (void);
  * transfers a duplicated, connected local stream, never a remote address. */
 GST_API int gst_runtime_rtsp_session_id (GstRuntimeRtsp *client, const gchar *id);
 GST_API int gst_runtime_rtsp_has_sessions (GstRuntimeRtsp *client);
-GST_API const gchar *gst_runtime_rtsp_termination (GstRuntimeRtsp *client, guint32 *sequence);
+GST_API const gchar *gst_runtime_rtsp_termination (GstRuntimeRtsp *client, guint32 *sequence, gboolean *unsupported);
 GST_API
 int gst_runtime_rtsp_new (const char *uri, int fd, int version, guint body_limit, guint32 initial_cseq,
                           GstRuntimeRtsp **result, int *fd_taken);

@@ -1,5 +1,15 @@
 # Boundless patches
 
+## Decide required features before peer termination
+
+The private client has no optional tags. Return its Require decision to
+Boundless rtsp/answers.rs before TEARDOWN or REDIRECT can retire anything.
+Stock 1.28.9 has no such client retirement path. Keep its parser unchanged.
+Remove this decision when the library supplies feature negotiation before
+dispatch. Exercise both actions in request_session_evidence_keeps_field_boundaries.
+Expose the existing initial CSeq under test-support for the Boundless worker
+diagnostic test at exhaustion. Remove the test entry with that adapter.
+
 ## Preserve request Session parameters in the private reader
 
 The stock 1.28.9 request reader intends to discard parameters after a
