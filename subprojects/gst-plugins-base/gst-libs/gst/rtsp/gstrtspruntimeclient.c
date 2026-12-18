@@ -797,6 +797,16 @@ gst_rtsp_runtime_client_received_bytes (GstRTSPRuntimeClient *client)
 {
   return gst_rtsp_connection_received_bytes (client->connection);
 }
+gboolean
+gst_rtsp_runtime_client_discard_retry (GstRTSPRuntimeClient *client)
+{
+  if (client->pending || !client->writing_request || !client->terminated_cseq
+      || !gst_rtsp_connection_discard_request (client->connection))
+    return FALSE;
+  client->writing_request = FALSE;
+  return TRUE;
+}
+
 guint64
 gst_rtsp_runtime_client_write_boundary (const GstRTSPRuntimeClient *client)
 {

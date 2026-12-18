@@ -16,6 +16,12 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetryWrite {
+    Staged,
+    Started,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Version {
     V1,
@@ -294,8 +300,19 @@ impl Rtsp {
                 let scope = unsafe { CStr::from_ptr(scope) }
                     .to_str()
                     .expect("ASCII session identifier");
+                // A deferred answer can acquire the writer during maintenance
+                // just before this receive. It has no drain until first poll.
+                if sequence != 0
+                    && let Some(auth) = self.authentication.as_mut()
+                    && auth.writing == Some(RetryWrite::Staged)
+                {
+                    if unsafe { ffi::gst_runtime_rtsp_discard_retry(self.inner.0.as_ptr()) } == 0 {
+                        return Err(Error::INVALID);
+                    }
+                    auth.writing = None;
+                }
                 self.keepalives
-                    .terminate(scope, self.authentication.as_mut().map(|a| &mut a.writing));
+                    .terminate(scope, self.authentication.as_mut());
                 if let Some(auth) = self.authentication.as_mut() {
                     sequence = auth.terminate(scope, sequence);
                 }
@@ -365,7 +382,7 @@ impl Rtsp {
             }
             Ok(true) => {
                 let digest = auth.dispatched(request);
-                auth.writing = true;
+                auth.writing = Some(RetryWrite::Staged);
                 self.hold(digest).map_err(|error| (dispatch, error))
             }
             Ok(false) => {
@@ -386,17 +403,20 @@ impl Rtsp {
         if !self
             .authentication
             .as_ref()
-            .is_some_and(|auth| auth.writing)
+            .is_some_and(|auth| auth.writing.is_some())
         {
             return self.answer();
         }
         let (result, dispatch) = self.write_step();
         match result {
             Ok(true) => {
-                self.authentication.as_mut().unwrap().writing = false;
+                self.authentication.as_mut().unwrap().writing = None;
                 Ok(())
             }
-            Ok(false) => Ok(()),
+            Ok(false) => {
+                self.authentication.as_mut().unwrap().writing = Some(RetryWrite::Started);
+                Ok(())
+            }
             Err(error) => {
                 unsafe { ffi::gst_runtime_rtsp_invalidate(self.inner.0.as_ptr()) };
                 Err((dispatch, error))

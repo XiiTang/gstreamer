@@ -238,7 +238,7 @@ impl Rtsp {
             || self
                 .authentication
                 .as_ref()
-                .is_some_and(|auth| auth.writing)
+                .is_some_and(|auth| auth.writing.is_some())
     }
     /// Take the completed exchange associated with the received message.
     /// This does not begin or advance any native write.
@@ -285,7 +285,11 @@ impl Rtsp {
     }
 }
 impl State {
-    pub(super) fn terminate(&mut self, scope: &str, retry_writing: Option<&mut bool>) {
+    pub(super) fn terminate(
+        &mut self,
+        scope: &str,
+        auth: Option<&mut super::authentication::Authentication>,
+    ) {
         let ends = |session: &str| scope == "*" || scope == session;
         self.schedules.retain(|key, schedule| {
             if ends(key) {
@@ -307,7 +311,9 @@ impl State {
             // Only one client exchange is outstanding. If its Digest answer
             // is in the writer, transfer that frame to the same bounded
             // drain as the original request. answer_step must leave it alone.
-            if pending.writing || retry_writing.is_some_and(std::mem::take) {
+            if pending.writing
+                || auth.is_some_and(|a| a.writing.take() == Some(super::RetryWrite::Started))
+            {
                 self.draining = Some((pending.deadline, pending.dispatch));
             }
         }

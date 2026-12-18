@@ -2232,6 +2232,19 @@ gst_rtsp_connection_write_begin (GstRTSPConnection *conn, GstRTSPMessage *messag
 {
   return prepare_write (conn, message, FALSE);
 }
+/* Only for a retired request before its first write. As on size refusal,
+ * no bytes or sequence number have reached the peer. */
+gboolean
+gst_rtsp_connection_discard_request (GstRTSPConnection *conn)
+{
+  if (!conn->runtime_writer || conn->written_bytes != 0)
+    return FALSE;
+  gst_rtsp_serialized_message_clear (conn->runtime_writer);
+  g_clear_pointer (&conn->runtime_writer, g_free);
+  conn->cseq--;
+  return TRUE;
+}
+
 /* Absolute stream boundary of the serialization already admitted by
  * write_begin. The outer transport can install its reply before write_step. */
 guint64

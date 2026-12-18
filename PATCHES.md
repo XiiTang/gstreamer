@@ -1,5 +1,16 @@
 # Boundless patches
 
+## Cancel an unwritten Digest retry on peer retirement
+
+A 2.0 TEARDOWN or REDIRECT can retire the exchange between serialization
+and the first write poll in Boundless src/protocols/rtsp/worker.rs.
+Release the staged request and restore its unused CSeq so maintenance
+cannot send it after rejection. Keep draining a started frame. Stock
+1.28.9 has no equivalent split runtime writer. Remove the discard API
+when staging and first admission are atomic. Run
+peer_retirement_cancels_a_staged_digest_keepalive and the Boundless test
+peer_retirement_discards_deferred_digest_before_admission.
+
 ## Decide required features before peer termination
 
 The private client has no optional tags. Return its Require decision to

@@ -98,7 +98,7 @@ pub(super) struct Authentication {
     /// its 401 said it is sent as.
     due: Option<(Sent, u32)>,
     /// The request sent again is being written.
-    pub(super) writing: bool,
+    pub(super) writing: Option<super::RetryWrite>,
 }
 
 impl Authentication {
@@ -131,7 +131,7 @@ impl Authentication {
             session: DigestSession::new(true),
             in_flight: None,
             due: None,
-            writing: false,
+            writing: None,
         })
     }
     pub(super) fn callback(acquire: CredentialCallback, basic: bool) -> Self {
@@ -140,7 +140,7 @@ impl Authentication {
             session: DigestSession::new(true),
             in_flight: None,
             due: None,
-            writing: false,
+            writing: None,
         }
     }
     pub(super) fn acquires(&self) -> bool {
@@ -158,7 +158,7 @@ impl Authentication {
     }
     /// A request sent again is due or being written: nothing else is sent.
     pub(super) fn busy(&self) -> bool {
-        self.due.is_some() || self.writing
+        self.due.is_some() || self.writing.is_some()
     }
     /// The request a caller makes, as it is sent: its headers and the
     /// credential's `Authorization`, which the caller may not set itself.

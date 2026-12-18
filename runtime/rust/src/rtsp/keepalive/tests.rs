@@ -585,3 +585,60 @@ fn teardown_during_write(retry: bool, wildcard: bool) {
     assert!(!native.maintenance_writing());
     assert!(native.request("OPTIONS", URI, &[], &[], BUDGET).0.is_err());
 }
+
+#[test]
+fn peer_retirement_cancels_a_staged_digest_keepalive() {
+    for deferred in [false, true] {
+        let Fixture {
+            mut native,
+            mut peer,
+            clock,
+            ..
+        } = connected(Version::V2, "2.0");
+        let _cycle = native
+            .configure_keepalive("s", Some(configuration()))
+            .unwrap();
+        *clock.lock().unwrap() += Duration::from_secs(1);
+        let first = native
+            .maintain(|_| Some(Ok(credential("scheduled"))))
+            .unwrap();
+        finish_write(&mut native, first);
+        assert_eq!(sequence(&request(&mut peer)), "2");
+        if deferred {
+            assert!(
+                native
+                    .respond_begin(200, "OK", &[("CSeq", "5")], &[])
+                    .unwrap()
+            );
+        }
+        peer.write_all(b"RTSP/2.0 401 Unauthorized\r\nCSeq: 2\r\nWWW-Authenticate: Digest realm=\"camera\",nonce=\"one\",algorithm=SHA-256,qop=\"auth\"\r\n\r\n").unwrap();
+        let (result, challenge) = native.receive_step();
+        assert!(result.unwrap());
+        assert_eq!(challenge.authentication.unwrap().answered_by, Some(3));
+        if deferred {
+            assert!(!native.maintenance_writing());
+            while !native.write_step().0.unwrap() {
+                native.wait(BUDGET).unwrap();
+            }
+            assert_eq!(sequence(&request(&mut peer)), "5");
+            native.maintain(|_| panic!("already admitted")).unwrap();
+        }
+        assert!(native.maintenance_writing());
+        peer.write_all(
+            b"TEARDOWN rtsp://localhost/media RTSP/2.0\r\nCSeq: 7\r\nSession: s\r\n\r\n",
+        )
+        .unwrap();
+        let (result, end) = native.receive_step();
+        assert!(result.unwrap());
+        assert_eq!(end.termination, Some(3));
+        assert!(!native.maintenance_writing());
+        assert!(!native.maintenance_pending());
+        native.maintain(|_| panic!("retired")).unwrap();
+        native
+            .respond(200, "OK", &[("CSeq", "7")], &[], BUDGET)
+            .unwrap();
+        assert_eq!(sequence(&request(&mut peer)), "7");
+        native.request("OPTIONS", URI, &[], &[], BUDGET).0.unwrap();
+        assert_eq!(sequence(&request(&mut peer)), "3");
+    }
+}

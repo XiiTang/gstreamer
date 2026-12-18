@@ -404,6 +404,12 @@ gst_runtime_rtsp_session_id (GstRuntimeRtsp *client, const gchar *id)
   return gst_rtsp_runtime_session_id (client->version, id);
 }
 
+int
+gst_runtime_rtsp_discard_retry (GstRuntimeRtsp *client)
+{
+  return gst_rtsp_runtime_client_discard_retry (client->client);
+}
+
 const gchar *
 gst_runtime_rtsp_termination (GstRuntimeRtsp *client, guint32 *sequence, gboolean *unsupported)
 {

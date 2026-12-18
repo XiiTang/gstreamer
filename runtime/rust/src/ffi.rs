@@ -126,6 +126,7 @@ unsafe extern "C" {
     ) -> c_int;
     pub fn gst_runtime_rtsp_session_id(client: *mut c_void, id: *const c_char) -> c_int;
     pub fn gst_runtime_rtsp_has_sessions(client: *mut c_void) -> c_int;
+    pub fn gst_runtime_rtsp_discard_retry(client: *mut c_void) -> c_int;
     pub fn gst_runtime_rtsp_termination(
         client: *mut c_void,
         sequence: *mut u32,
