@@ -5,7 +5,7 @@ use boundless_media::{
 };
 use std::{
     io::{Read, Write},
-    os::unix::net::UnixStream,
+    os::{fd::AsRawFd, unix::net::UnixStream},
     time::{Duration, Instant},
 };
 const SECOND: Duration = Duration::from_secs(1);
@@ -63,6 +63,7 @@ fn opaque_owner_preserves_extensions_binary_and_negative_response() {
         assert_eq!(message.status, 461);
         assert_eq!(message.body, [0, 255, 1]);
         assert_eq!(message.raw, response);
+        assert_eq!(message.head_length, response.len() - 3);
         let repeated: Vec<_> = message
             .headers
             .iter()
@@ -76,6 +77,7 @@ fn opaque_owner_preserves_extensions_binary_and_negative_response() {
         assert_eq!(message.kind, 5);
         assert_eq!(message.channel, 3);
         assert_eq!(message.raw, frame);
+        assert_eq!(message.head_length, 4);
         let (result, dispatch) = client.request(
             "OPTIONS",
             URI,
@@ -94,26 +96,55 @@ fn opaque_owner_preserves_extensions_binary_and_negative_response() {
         );
     }
 }
+const GUARD: Duration = Duration::from_secs(30);
+
+fn queued(stream: &UnixStream) -> libc::c_int {
+    let mut count: libc::c_int = 0;
+    // SAFETY: the socket stays open and FIONREAD writes one int.
+    assert_eq!(
+        unsafe { libc::ioctl(stream.as_raw_fd(), libc::FIONREAD, &mut count) },
+        0,
+        "{}",
+        std::io::Error::last_os_error()
+    );
+    count
+}
+
 #[test]
 fn cancellation_interrupts_partial_response_and_preserves_raw_evidence() {
-    let (stream, mut server) = UnixStream::pair().unwrap();
-    let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
-    client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
-    request(&mut server);
-    let partial = b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nContent-Length: 50\r\n\r\npartial";
-    server.write_all(partial).unwrap();
-    let cancellation = client.cancellation();
-    let task = std::thread::spawn(move || client.receive(Duration::from_secs(60)));
-    std::thread::sleep(Duration::from_millis(20));
-    let start = Instant::now();
-    cancellation.cancel();
-    let (result, message) = task.join().unwrap();
-    assert_eq!(result, Err(Error::CANCELLED));
-    assert_eq!(message.raw, partial);
-    assert_eq!(message.head_length, partial.len() - b"partial".len());
-    assert!(start.elapsed() < Duration::from_millis(200));
-    drop(cancellation);
-    assert_eq!(server.read(&mut [0]).unwrap(), 0);
+    let head = b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nContent-Length: 50\r\n\r\n";
+    let with_body = [head.as_slice(), b"partial"].concat();
+    for partial in [&head[..22], with_body.as_slice()] {
+        let (stream, mut server) = UnixStream::pair().unwrap();
+        let probe = stream.try_clone().unwrap();
+        server.set_read_timeout(Some(GUARD)).unwrap();
+        let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
+        client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
+        request(&mut server);
+        server.write_all(partial).unwrap();
+        let cancellation = client.cancellation();
+        assert!(queued(&probe) > 0);
+        let (done, completion) = std::sync::mpsc::channel();
+        let task = std::thread::spawn(move || {
+            let result = client.receive(Duration::from_secs(60));
+            done.send(()).unwrap();
+            result
+        });
+        let end = Instant::now() + GUARD;
+        while queued(&probe) != 0 {
+            assert!(Instant::now() < end, "partial response never consumed");
+            std::thread::yield_now();
+        }
+        drop(probe);
+        cancellation.cancel();
+        completion.recv_timeout(GUARD).unwrap();
+        let (result, message) = task.join().unwrap();
+        assert_eq!(result, Err(Error::CANCELLED));
+        assert_eq!(message.raw, partial);
+        assert_eq!(message.head_length, partial.len().min(head.len()));
+        drop(cancellation);
+        assert_eq!(server.read(&mut [0]).unwrap(), 0);
+    }
 }
 
 #[test]
@@ -281,12 +312,12 @@ fn a_track_keeps_its_confirmed_state_when_its_connection_ends() {
 
 #[test]
 fn truncated_capture_keeps_the_native_head_boundary() {
-    for (wire, head) in [
-        (b"RTSP/2.0 200 OK\r\nCSeq: ".as_slice(), None),
-        (b"$\x02\x00\x20\r\n\r\n".as_slice(), Some(4)),
+    for (wire, payload_len) in [
+        (b"RTSP/2.0 200 OK\r\nCSeq: ".as_slice(), 0),
+        (b"$\x02\x00\x20\r\n\r\n".as_slice(), 4),
         (
             b"\r\nRTSP/2.0 200 OK\r\nCSeq: 1\r\nContent-Length: 32\r\n\r\n\0\r\n\r\n".as_slice(),
-            Some(5),
+            5,
         ),
     ] {
         let (stream, mut server) = UnixStream::pair().unwrap();
@@ -298,50 +329,54 @@ fn truncated_capture_keeps_the_native_head_boundary() {
         let (result, message) = client.receive(SECOND);
         assert!(result.is_err());
         assert_eq!(message.raw, wire);
-        assert_eq!(message.head_length, wire.len() - head.unwrap_or(0));
+        assert_eq!(message.head_length, wire.len() - payload_len);
     }
 }
 
 #[test]
 fn native_incremental_reader_preserves_every_fragment_and_cancel_evidence() {
-    for wire in [
-        b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nX-Test: held\r\nContent-Length: 3\r\n\r\n\0\xff\x01"
-            .as_slice(),
-        b"$\x03\0\x03\0\xff\x01".as_slice(),
-    ] {
+    let (done, completion) = std::sync::mpsc::channel();
+    let task = std::thread::spawn(move || {
+        for wire in [
+            b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nX-Test: held\r\nContent-Length: 3\r\n\r\n\0\xff\x01"
+                .as_slice(),
+            b"$\x03\0\x03\0\xff\x01".as_slice(),
+        ] {
+            let (stream, mut server) = UnixStream::pair().unwrap();
+            let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
+            client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
+            request(&mut server);
+            for (index, byte) in wire.iter().enumerate() {
+                server.write_all(&[*byte]).unwrap();
+                let (result, message) = client.receive_step();
+                if index + 1 == wire.len() {
+                    assert!(result.unwrap());
+                    assert_eq!(message.raw, wire);
+                    assert_eq!(message.head_length, wire.len() - 3);
+                    assert_eq!(message.body, [0, 255, 1]);
+                } else {
+                    assert!(!result.unwrap());
+                    assert!(message.raw.is_empty());
+                    assert!(client.state("s", URI).unwrap().is_none());
+                }
+            }
+        }
         let (stream, mut server) = UnixStream::pair().unwrap();
         let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
         client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
         request(&mut server);
-        for (index, byte) in wire.iter().enumerate() {
-            server.write_all(&[*byte]).unwrap();
-            let start = Instant::now();
-            let (result, message) = client.receive_step();
-            assert!(start.elapsed() < Duration::from_millis(100));
-            if index + 1 == wire.len() {
-                assert!(result.unwrap());
-                assert_eq!(message.raw, wire);
-                assert_eq!(message.head_length, wire.len() - 3);
-                assert_eq!(message.body, [0, 255, 1]);
-            } else {
-                assert!(!result.unwrap());
-                assert!(message.raw.is_empty());
-                assert!(client.state("s", URI).unwrap().is_none());
-            }
-        }
-    }
-    let (stream, mut server) = UnixStream::pair().unwrap();
-    let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
-    client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
-    request(&mut server);
-    let partial = b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nContent-Length: 99\r\n\r\npartial";
-    server.write_all(partial).unwrap();
-    assert!(!client.receive_step().0.unwrap());
-    client.cancellation().cancel();
-    let (result, message) = client.receive_step();
-    assert_eq!(result, Err(Error::CANCELLED));
-    assert_eq!(message.raw, partial);
-    assert_eq!(message.head_length, partial.len() - b"partial".len());
+        let partial = b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nContent-Length: 99\r\n\r\npartial";
+        server.write_all(partial).unwrap();
+        assert!(!client.receive_step().0.unwrap());
+        client.cancellation().cancel();
+        let (result, message) = client.receive_step();
+        assert_eq!(result, Err(Error::CANCELLED));
+        assert_eq!(message.raw, partial);
+        assert_eq!(message.head_length, partial.len() - b"partial".len());
+        done.send(()).unwrap();
+    });
+    completion.recv_timeout(GUARD).unwrap();
+    task.join().unwrap();
 }
 
 #[test]

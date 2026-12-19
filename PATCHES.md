@@ -1,15 +1,24 @@
 # Boundless patches
 
+## Observe partial RTSP input consumption before cancelling
+
+Boundless src/protocols/rtsp/worker.rs depends on partial raw evidence.
+Boundless #1933 concerns Unix tests of the private receive API, absent
+from stock 1.28.9. Run the Rust rtsp integration suite. Remove the
+queue observation if the bridge exposes read progress.
+
 ## Drive RTSP keepalive responses and cancellation with the owner clock
 
+Boundless src/protocols/rtsp/keepalive.rs reports maintenance results.
 Boundless #1935 concerns timing assumptions in private tests absent from
 stock 1.28.9. Run the Rust keepalive integration and rtsp unit tests.
 Keep these cases while the bridge schedules its own maintenance.
 
 ## Expose the captured RTSP head length on complete and interrupted reads
 
-Boundless #2239 needs the original header bytes even when EOF or cancellation
-interrupts the body. Stock 1.28.9 has no runtime capture API. Record the
+For Boundless #2239, src/protocols/rtsp/worker.rs::public_raw needs the
+original header bytes even when EOF or cancellation interrupts the body.
+Stock 1.28.9 has no runtime capture API. Record the
 builder boundary without changing the read result or raw bytes. Retire with
 the private bridge. Run rtsp_transport and the Rust rtsp integration tests.
 
