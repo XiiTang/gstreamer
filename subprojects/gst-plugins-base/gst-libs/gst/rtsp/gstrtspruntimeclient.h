@@ -43,7 +43,7 @@ GstRTSPResult gst_rtsp_runtime_client_wait (GstRTSPRuntimeClient *client, gint64
 GST_RTSP_API
 guint32 gst_rtsp_runtime_client_cseq (GstRTSPRuntimeClient *client);
 GST_RTSP_API
-GBytes *gst_rtsp_runtime_client_received_bytes (GstRTSPRuntimeClient *client);
+GBytes *gst_rtsp_runtime_client_received_bytes (GstRTSPRuntimeClient *client, gsize *head_length);
 GST_RTSP_API
 GstRTSPRuntimeDispatch gst_rtsp_runtime_client_dispatch (GstRTSPRuntimeClient *client);
 /* Timings are observations only. Local elapsed time never closes a session. */

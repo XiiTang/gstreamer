@@ -110,6 +110,7 @@ fn cancellation_interrupts_partial_response_and_preserves_raw_evidence() {
     let (result, message) = task.join().unwrap();
     assert_eq!(result, Err(Error::CANCELLED));
     assert_eq!(message.raw, partial);
+    assert_eq!(message.head_length, partial.len() - b"partial".len());
     assert!(start.elapsed() < Duration::from_millis(200));
     drop(cancellation);
     assert_eq!(server.read(&mut [0]).unwrap(), 0);
@@ -279,6 +280,29 @@ fn a_track_keeps_its_confirmed_state_when_its_connection_ends() {
 }
 
 #[test]
+fn truncated_capture_keeps_the_native_head_boundary() {
+    for (wire, head) in [
+        (b"RTSP/2.0 200 OK\r\nCSeq: ".as_slice(), None),
+        (b"$\x02\x00\x20\r\n\r\n".as_slice(), Some(4)),
+        (
+            b"\r\nRTSP/2.0 200 OK\r\nCSeq: 1\r\nContent-Length: 32\r\n\r\n\0\r\n\r\n".as_slice(),
+            Some(5),
+        ),
+    ] {
+        let (stream, mut server) = UnixStream::pair().unwrap();
+        let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
+        client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
+        request(&mut server);
+        server.write_all(wire).unwrap();
+        server.shutdown(std::net::Shutdown::Write).unwrap();
+        let (result, message) = client.receive(SECOND);
+        assert!(result.is_err());
+        assert_eq!(message.raw, wire);
+        assert_eq!(message.head_length, wire.len() - head.unwrap_or(0));
+    }
+}
+
+#[test]
 fn native_incremental_reader_preserves_every_fragment_and_cancel_evidence() {
     for wire in [
         b"RTSP/2.0 200 OK\r\nCSeq: 1\r\nX-Test: held\r\nContent-Length: 3\r\n\r\n\0\xff\x01"
@@ -297,6 +321,7 @@ fn native_incremental_reader_preserves_every_fragment_and_cancel_evidence() {
             if index + 1 == wire.len() {
                 assert!(result.unwrap());
                 assert_eq!(message.raw, wire);
+                assert_eq!(message.head_length, wire.len() - 3);
                 assert_eq!(message.body, [0, 255, 1]);
             } else {
                 assert!(!result.unwrap());
@@ -316,6 +341,7 @@ fn native_incremental_reader_preserves_every_fragment_and_cancel_evidence() {
     let (result, message) = client.receive_step();
     assert_eq!(result, Err(Error::CANCELLED));
     assert_eq!(message.raw, partial);
+    assert_eq!(message.head_length, partial.len() - b"partial".len());
 }
 
 #[test]

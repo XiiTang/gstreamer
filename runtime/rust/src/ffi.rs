@@ -18,6 +18,7 @@ pub struct MessageView {
     pub raw: *const u8,
     pub body_length: usize,
     pub raw_length: usize,
+    pub head_length: usize,
 }
 #[repr(C)]
 #[derive(Default)]

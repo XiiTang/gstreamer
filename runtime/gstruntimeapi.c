@@ -10,6 +10,7 @@ struct _GstRuntimeRtspMessage
 {
   GstRTSPMessage message;
   GBytes *raw;
+  gsize head_length;
 };
 
 void
@@ -212,7 +213,7 @@ gst_runtime_rtsp_receive (GstRuntimeRtsp *client, gint64 timeout, GstRuntimeRtsp
   GstRuntimeRtspMessage *message = g_new0 (GstRuntimeRtspMessage, 1);
   int result = gst_rtsp_runtime_client_receive (client->client, &message->message, timeout);
   /* Even a malformed response is returned as raw evidence, with the error. */
-  message->raw = gst_rtsp_runtime_client_received_bytes (client->client);
+  message->raw = gst_rtsp_runtime_client_received_bytes (client->client, &message->head_length);
   *output = message;
   return result;
 }
@@ -222,7 +223,7 @@ gst_runtime_rtsp_receive_step (GstRuntimeRtsp *client, GstRuntimeRtspMessage **o
   GstRuntimeRtspMessage *message = g_new0 (GstRuntimeRtspMessage, 1);
   int result = gst_rtsp_runtime_client_receive_step (client->client, &message->message);
   if (result != 1)
-    message->raw = gst_rtsp_runtime_client_received_bytes (client->client);
+    message->raw = gst_rtsp_runtime_client_received_bytes (client->client, &message->head_length);
   *output = message;
   return result;
 }
@@ -256,6 +257,7 @@ gst_runtime_rtsp_message_view (GstRuntimeRtspMessage *message, GstRuntimeRtspMes
    * GstRTSPMessage.body_size, for both text bodies and interleaved data.
    * This result is exclusively receive-created; expose only wire bytes. */
   view->body_length = length ? length - 1 : 0;
+  view->head_length = message->head_length;
   if (message->raw)
     view->raw = g_bytes_get_data (message->raw, &view->raw_length);
 }

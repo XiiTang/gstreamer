@@ -1,5 +1,12 @@
 # Boundless patches
 
+## Expose the captured RTSP head length on complete and interrupted reads
+
+Boundless #2239 needs the original header bytes even when EOF or cancellation
+interrupts the body. Stock 1.28.9 has no runtime capture API. Record the
+builder boundary without changing the read result or raw bytes. Retire with
+the private bridge. Run rtsp_transport and the Rust rtsp integration tests.
+
 ## Verify the media source in a shared Cargo checkout
 
 Boundless relies on the private Rust bridge to match the checkout and HEAD

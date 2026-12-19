@@ -165,6 +165,8 @@ struct _GstRTSPConnection
   gboolean server;
   gboolean runtime_io;
   GByteArray *received_bytes;
+  /* Zero until the builder reaches the body, including incomplete heads. */
+  gsize received_head_length;
   gsize written_bytes;
   guint64 runtime_output_bytes;
   guint capture_limit;
@@ -502,10 +504,13 @@ gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
 }
 
 GBytes *
-gst_rtsp_connection_received_bytes (GstRTSPConnection *conn)
+gst_rtsp_connection_received_bytes (GstRTSPConnection *conn, gsize *head_length)
 {
   g_return_val_if_fail (conn && conn->runtime_io, NULL);
   GByteArray *bytes = conn->received_bytes;
+  if (head_length)
+    *head_length = conn->received_head_length ? conn->received_head_length : bytes->len;
+  conn->received_head_length = 0;
   conn->received_bytes = g_byte_array_new ();
   return g_byte_array_free_to_bytes (bytes);
 }
@@ -2912,6 +2917,7 @@ build_next (GstRTSPBuilder * builder, GstRTSPMessage * message,
         if (capturing) {
           if (c == '$') {
             g_byte_array_set_size (conn->received_bytes, 0);
+            conn->received_head_length = 0;
             conn->capturing_data = TRUE;
           }
           res = capture_bytes (conn, &c, 1);
@@ -2954,6 +2960,8 @@ build_next (GstRTSPBuilder * builder, GstRTSPMessage * message,
       }
       case STATE_DATA_BODY:
       {
+        if (conn->capturing && !conn->received_head_length)
+          conn->received_head_length = conn->received_bytes->len;
         res =
             read_bytes (conn, builder->body_data, &builder->offset,
             builder->body_len, block);
@@ -3232,6 +3240,7 @@ gst_rtsp_connection_receive_step (GstRTSPConnection *conn, GstRTSPMessage *messa
     conn->runtime_builder = g_new0 (GstRTSPBuilder, 1);
     conn->runtime_message = g_new0 (GstRTSPMessage, 1);
     g_byte_array_set_size (conn->received_bytes, 0);
+    conn->received_head_length = 0;
     conn->capturing_data = FALSE;
   }
   GCancellable *cancellable = get_cancellable (conn);
@@ -3287,6 +3296,7 @@ gst_rtsp_connection_receive_usec (GstRTSPConnection * conn,
 
   if (conn->runtime_io) {
     g_byte_array_set_size (conn->received_bytes, 0);
+    conn->received_head_length = 0;
     conn->capturing_data = FALSE;
     conn->capturing = TRUE;
   }

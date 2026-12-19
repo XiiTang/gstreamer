@@ -793,9 +793,9 @@ gst_rtsp_runtime_client_respond (GstRTSPRuntimeClient *client, GstRTSPMessage *r
   return gst_rtsp_connection_send_usec (client->connection, response, timeout);
 }
 GBytes *
-gst_rtsp_runtime_client_received_bytes (GstRTSPRuntimeClient *client)
+gst_rtsp_runtime_client_received_bytes (GstRTSPRuntimeClient *client, gsize *head_length)
 {
-  return gst_rtsp_connection_received_bytes (client->connection);
+  return gst_rtsp_connection_received_bytes (client->connection, head_length);
 }
 gboolean
 gst_rtsp_runtime_client_discard_retry (GstRTSPRuntimeClient *client)

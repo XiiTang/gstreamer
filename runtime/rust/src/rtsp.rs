@@ -53,6 +53,8 @@ pub struct Message {
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
     pub body: Vec<u8>,
     pub raw: Vec<u8>,
+    /// Captured prefix before any body bytes, even on an interrupted read.
+    pub head_length: usize,
     pub authentication: Option<Observation>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -998,6 +1000,7 @@ impl NativeMessage {
             headers,
             body: bytes(view.body, view.body_length),
             raw: bytes(view.raw, view.raw_length),
+            head_length: view.head_length,
             authentication: None,
         }
     }

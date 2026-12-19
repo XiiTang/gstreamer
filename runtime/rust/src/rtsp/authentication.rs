@@ -392,6 +392,7 @@ mod generation_tests {
             reason: None,
             body: vec![],
             raw: vec![],
+            head_length: 0,
             authentication: None,
             headers: vec![(
                 b"WWW-Authenticate".to_vec(),

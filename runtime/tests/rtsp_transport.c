@@ -43,9 +43,11 @@ connection (int *peer, guint limit)
   return conn;
 }
 static void
-raw_equals (GstRTSPConnection *conn, const guint8 *raw, gsize length)
+raw_equals (GstRTSPConnection *conn, const guint8 *raw, gsize length, gsize head)
 {
-  GBytes *bytes = gst_rtsp_connection_received_bytes (conn);
+  gsize captured;
+  GBytes *bytes = gst_rtsp_connection_received_bytes (conn, &captured);
+  g_assert_cmpuint (captured, ==, head);
   gsize got_length;
   const guint8 *got = g_bytes_get_data (bytes, &got_length);
   g_assert_cmpmem (raw, length, got, got_length);
@@ -90,11 +92,11 @@ roundtrip (GstRTSPVersion version, const char *text)
   g_assert_cmpint (gst_rtsp_connection_receive_usec (conn, &response, 1000000), ==, GST_RTSP_OK);
   g_assert_cmpint (response.type_data.response.code, ==, 461);
   g_assert_cmpint (response.type_data.response.version, ==, version);
-  raw_equals (conn, frame->data, frame->len);
+  raw_equals (conn, frame->data, frame->len, strlen (negative));
   gst_rtsp_message_unset (&response);
   g_assert_cmpint (gst_rtsp_connection_receive_usec (conn, &response, 1000000), ==, GST_RTSP_OK);
   g_assert_cmpint (response.type, ==, GST_RTSP_MESSAGE_DATA);
-  raw_equals (conn, data, sizeof (data));
+  raw_equals (conn, data, sizeof (data), 4);
   gst_rtsp_message_unset (&response);
   gst_rtsp_message_unset (&request);
   gst_rtsp_connection_free (conn);
@@ -270,7 +272,7 @@ interleaved_capture_after_prefix (void)
     g_assert_cmpint (gst_rtsp_connection_receive_step (conn, &message), ==,
         cursor == body + framing ? GST_RTSP_OK : 1);
   }
-  GBytes *raw = gst_rtsp_connection_received_bytes (conn);
+  GBytes *raw = gst_rtsp_connection_received_bytes (conn, NULL);
   gsize length;
   const guint8 *received = g_bytes_get_data (raw, &length);
   g_assert_cmpmem (received, length, data, body + framing);
@@ -279,7 +281,7 @@ interleaved_capture_after_prefix (void)
   const char reply[] = "RTSP/1.0 200 OK\r\nCSeq: 0\r\n\r\n";
   g_assert_cmpint (write (peer, reply, sizeof (reply) - 1), ==, sizeof (reply) - 1);
   g_assert_cmpint (gst_rtsp_connection_receive_step (conn, &message), ==, GST_RTSP_OK);
-  raw = gst_rtsp_connection_received_bytes (conn);
+  raw = gst_rtsp_connection_received_bytes (conn, NULL);
   received = g_bytes_get_data (raw, &length);
   g_assert_cmpmem (received, length, reply, sizeof (reply) - 1);
   g_bytes_unref (raw);
@@ -329,7 +331,7 @@ aggregate_capture_limit (void)
         result = gst_rtsp_connection_receive_step (conn, &message);
       }
       g_assert_cmpint (result, ==, cases[test].result);
-      GBytes *raw = gst_rtsp_connection_received_bytes (conn);
+      GBytes *raw = gst_rtsp_connection_received_bytes (conn, NULL);
       if (result == GST_RTSP_OK) {
         g_assert_cmpuint (g_bytes_get_size (raw), ==, response->len);
         /* The native parser owns a trailing NUL beyond Content-Length. */
@@ -338,7 +340,7 @@ aggregate_capture_limit (void)
         g_assert_cmpuint (g_bytes_get_size (raw), <=, 65540);
       }
       g_bytes_unref (raw);
-      raw = gst_rtsp_connection_received_bytes (conn);
+      raw = gst_rtsp_connection_received_bytes (conn, NULL);
       g_assert_cmpuint (g_bytes_get_size (raw), ==, 0);
       g_bytes_unref (raw);
       gst_rtsp_message_unset (&message);
@@ -380,7 +382,7 @@ operation (GstRTSPRuntimeClient *client, int peer, GstRTSPVersion version, GstRT
   g_assert_cmpint (response.type_data.response.code, ==, code);
   g_assert_cmpint (gst_rtsp_runtime_client_dispatch (client), ==,
                    GST_RTSP_RUNTIME_RESPONSE_RECEIVED);
-  GBytes *raw = gst_rtsp_runtime_client_received_bytes (client);
+  GBytes *raw = gst_rtsp_runtime_client_received_bytes (client, NULL);
   gsize count;
   gconstpointer bytes = g_bytes_get_data (raw, &count);
   g_assert_cmpmem (reply, strlen (reply), bytes, count);

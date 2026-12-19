@@ -80,7 +80,7 @@ GST_RTSP_API
 GstRTSPResult gst_rtsp_connection_create_runtime_client (const GstRTSPUrl *url,
     GSocket *socket, guint body_limit, guint32 initial_cseq, GstRTSPConnection **conn);
 GST_RTSP_API
-GBytes *gst_rtsp_connection_received_bytes (GstRTSPConnection *conn);
+GBytes *gst_rtsp_connection_received_bytes (GstRTSPConnection *conn, gsize *head_length);
 GST_RTSP_API
 gsize gst_rtsp_connection_written_bytes (const GstRTSPConnection *conn);
 GST_RTSP_API

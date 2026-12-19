@@ -15,7 +15,7 @@ typedef struct
   int kind, status, channel, version;
   const char *method, *uri, *reason;
   const guint8 *body, *raw;
-  gsize body_length, raw_length;
+  gsize body_length, raw_length, head_length;
 } GstRuntimeRtspMessageView;
 typedef struct
 {
