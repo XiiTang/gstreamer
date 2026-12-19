@@ -55,6 +55,28 @@ fn connected_pair(
     wire: &str,
     initial: u32,
     client: UnixStream,
+    peer: UnixStream,
+) -> Fixture {
+    let mut fixture = setup(version, wire, initial, client, peer);
+    let observed = fixture.calls.clone();
+    fixture
+        .native
+        .configure_authentication_callback(
+            Box::new(move || {
+                observed.fetch_add(1, Ordering::AcqRel);
+                Ok(credential("ordinary"))
+            }),
+            false,
+            false,
+        )
+        .unwrap();
+    fixture
+}
+fn setup(
+    version: Version,
+    wire: &str,
+    initial: u32,
+    client: UnixStream,
     mut peer: UnixStream,
 ) -> Fixture {
     peer.set_read_timeout(Some(BUDGET)).unwrap();
@@ -84,17 +106,6 @@ fn connected_pair(
     let clock = Arc::new(std::sync::Mutex::new(Instant::now()));
     native.keepalives.clock = Some(clock.clone());
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let observed = calls.clone();
-    native
-        .configure_authentication_callback(
-            Box::new(move || {
-                observed.fetch_add(1, Ordering::AcqRel);
-                Ok(credential("ordinary"))
-            }),
-            false,
-            false,
-        )
-        .unwrap();
     Fixture {
         native,
         peer,
@@ -647,4 +658,135 @@ fn peer_retirement_cancels_a_staged_digest_keepalive() {
             .unwrap();
         assert!(auth.contains("nonce=\"one\"") && auth.contains("nc=00000001"));
     }
+}
+
+impl Fixture {
+    fn plain(version: Version, wire: &str) -> Self {
+        let (client, peer) = UnixStream::pair().unwrap();
+        setup(version, wire, 1, client, peer)
+    }
+    fn advance(&self, millis: u64) {
+        *self.clock.lock().unwrap() += Duration::from_millis(millis);
+    }
+    fn start(&mut self, method: KeepaliveMethod, timeout: u64) -> KeepaliveCancellation {
+        let config = Keepalive {
+            method,
+            interval: Duration::from_millis(10),
+            response_timeout: Duration::from_millis(timeout),
+            ..configuration()
+        };
+        assert!(
+            self.native
+                .configure_keepalive("missing", Some(config.clone()))
+                .is_err()
+        );
+        let cancel = self
+            .native
+            .configure_keepalive("s", Some(config))
+            .unwrap()
+            .unwrap();
+        self.advance(10);
+        let end = Instant::now() + BUDGET;
+        let sent = loop {
+            if let Some(event) = self.native.maintain(|_| None).unwrap() {
+                break event;
+            }
+            assert!(self.native.maintenance_writing());
+            self.native
+                .wait(end.checked_duration_since(Instant::now()).unwrap())
+                .unwrap();
+        };
+        assert!(matches!(sent.kind, KeepaliveEventKind::Sent));
+        assert_eq!(sent.session, "s");
+        assert_eq!(sent.sequence, Some(2));
+        let head = request(&mut self.peer);
+        assert!(head.starts_with(&format!("{} ", method.name())));
+        assert!(head.contains("Session: s\r\n"));
+        assert_eq!(sequence(&head), "2");
+        cancel
+    }
+    fn pending(&mut self) {
+        assert!(self.native.maintain(|_| None).unwrap().is_none());
+        let state = self.native.keepalive_status("s").unwrap();
+        assert_eq!(state.pending_sequence, Some(2));
+        assert!(!state.writing);
+    }
+    fn response(&mut self, wire: &str, code: i32) {
+        self.peer
+            .write_all(
+                format!("RTSP/{wire} {code} Fixture\r\nCSeq: 2\r\nSession: s\r\n\r\n").as_bytes(),
+            )
+            .unwrap();
+        self.native.receive(BUDGET).0.unwrap();
+        let event = self.native.take_maintenance_response().unwrap();
+        assert_eq!(event.session, "s");
+        assert_eq!(event.sequence, Some(2));
+        assert!(matches!(event.kind, KeepaliveEventKind::Response { status } if status == code));
+        assert!(self.native.take_maintenance_response().is_none());
+    }
+    fn explicit_only(&mut self, wire: &str) {
+        self.advance(10);
+        assert!(self.native.maintain(|_| None).unwrap().is_none());
+        assert!(!self.native.maintenance_pending());
+        assert!(self.native.keepalive_status("s").is_none());
+        self.native
+            .request("OPTIONS", URI, &[("Session", "s")], &[], BUDGET)
+            .0
+            .unwrap();
+        let head = request(&mut self.peer);
+        assert!(head.starts_with("OPTIONS "));
+        assert_eq!(sequence(&head), "3");
+        reply(&mut self.peer, wire, "3", "");
+        self.native.receive(BUDGET).0.unwrap();
+    }
+}
+
+#[test]
+fn both_versions_keepalive_is_explicit_cancellable_and_uses_the_same_session() {
+    for (version, wire) in [(Version::V1, "1.0"), (Version::V2, "2.0")] {
+        for method in [KeepaliveMethod::Options, KeepaliveMethod::GetParameter] {
+            let mut fixture = Fixture::plain(version, wire);
+            fixture.advance(10);
+            assert!(fixture.native.maintain(|_| None).unwrap().is_none());
+            assert!(fixture.native.keepalive_status("s").is_none());
+            let cancel = fixture.start(method, 150);
+            fixture.response(wire, 200);
+            assert!(fixture.native.keepalive_status("s").unwrap().enabled);
+            cancel.cancel();
+            fixture.explicit_only(wire);
+        }
+    }
+}
+
+#[test]
+fn negative_keepalive_stops_its_cycle_without_replaying_or_closing_the_connection() {
+    let mut fixture = Fixture::plain(Version::V2, "2.0");
+    fixture.start(KeepaliveMethod::GetParameter, 150);
+    fixture.advance(80);
+    fixture.pending();
+    fixture.response("2.0", 455);
+    fixture.explicit_only("2.0");
+}
+
+#[test]
+fn cancelling_an_inflight_cycle_retains_its_response_deadline_and_the_confirmed_state() {
+    let mut fixture = Fixture::plain(Version::V1, "1.0");
+    let cancel = fixture.start(KeepaliveMethod::Options, 30);
+    fixture.advance(10);
+    assert!(!cancel.cancelled());
+    cancel.cancel();
+    assert!(cancel.cancelled());
+    fixture.advance(19);
+    fixture.pending();
+    fixture.advance(1);
+    let failure = fixture.native.maintain(|_| None).unwrap_err();
+    assert_eq!(failure.error, Error::TIMEOUT);
+    assert!(failure.dispatch.may_have_been_sent);
+    assert_eq!(failure.dispatch.sequence, 2);
+    assert_eq!(
+        fixture.native.state("s", URI).unwrap(),
+        Some(TrackState::Ready)
+    );
+    drop(fixture.native);
+    assert_eq!(fixture.peer.read(&mut [0]).unwrap(), 0);
 }

@@ -1,5 +1,11 @@
 # Boundless patches
 
+## Drive RTSP keepalive responses and cancellation with the owner clock
+
+Boundless #1935 concerns timing assumptions in private tests absent from
+stock 1.28.9. Run the Rust keepalive integration and rtsp unit tests.
+Keep these cases while the bridge schedules its own maintenance.
+
 ## Expose the captured RTSP head length on complete and interrupted reads
 
 Boundless #2239 needs the original header bytes even when EOF or cancellation

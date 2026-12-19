@@ -1,14 +1,14 @@
 #![cfg(unix)]
 use boundless_media::{
     Error,
-    rtsp::{Keepalive, KeepaliveEventKind, KeepaliveMethod, MaintenanceFailure, Rtsp, Version},
+    rtsp::{Keepalive, KeepaliveEventKind, KeepaliveMethod, Rtsp, Version},
 };
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicI32, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
@@ -17,7 +17,6 @@ use std::{
 const URI: &str = "rtsp://localhost/media";
 struct Peer {
     stop: Arc<AtomicBool>,
-    status: Arc<AtomicI32>,
     requests: mpsc::Receiver<String>,
     thread: Option<thread::JoinHandle<()>>,
 }
@@ -49,8 +48,6 @@ fn connected(version: Version) -> (Rtsp, Peer) {
         .unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
-    let status = Arc::new(AtomicI32::new(200));
-    let thread_status = status.clone();
     let (sent, requests) = mpsc::channel();
     let worker = thread::spawn(move || {
         let mut request = Vec::new();
@@ -74,12 +71,8 @@ fn connected(version: Version) -> (Rtsp, Peer) {
             }
             let text = String::from_utf8(std::mem::take(&mut request)).unwrap();
             let sequence = text.lines().find_map(|l| l.strip_prefix("CSeq: ")).unwrap();
-            let code = thread_status.load(Ordering::Acquire);
             let setup = text.starts_with("SETUP ");
             sent.send(text.clone()).unwrap();
-            if code == 0 {
-                continue;
-            }
             let transport = if setup {
                 "Transport: RTP/AVP/TCP;unicast;interleaved=0-1;mode=\"PLAY\"\r\n"
             } else {
@@ -89,7 +82,7 @@ fn connected(version: Version) -> (Rtsp, Peer) {
                 Version::V1 => "1.0",
                 Version::V2 => "2.0",
             };
-            if server.write_all(format!("RTSP/{version} {code} Fixture\r\nCSeq: {sequence}\r\nSession: s;timeout=60\r\n{transport}\r\n").as_bytes()).is_err() {break;}
+            if server.write_all(format!("RTSP/{version} 200 Fixture\r\nCSeq: {sequence}\r\nSession: s;timeout=60\r\n{transport}\r\n").as_bytes()).is_err() {break;}
         }
     });
     let mut native = Rtsp::from_stream(client.into(), URI, version, 4096).unwrap();
@@ -117,7 +110,6 @@ fn connected(version: Version) -> (Rtsp, Peer) {
         native,
         Peer {
             stop,
-            status,
             requests,
             thread: Some(worker),
         },
@@ -130,21 +122,6 @@ fn configuration(method: KeepaliveMethod) -> Keepalive {
         interval: Duration::from_millis(10),
         response_timeout: Duration::from_millis(150),
     }
-}
-fn pump(
-    native: &mut Rtsp,
-    duration: Duration,
-) -> Result<Vec<KeepaliveEventKind>, MaintenanceFailure> {
-    let until = Instant::now() + duration;
-    let mut events = Vec::new();
-    while Instant::now() < until {
-        if let Some(event) = native.maintain(|_| None)? {
-            events.push(event.kind);
-        }
-        native.receive_step().0.unwrap();
-        thread::sleep(Duration::from_millis(1));
-    }
-    Ok(events)
 }
 #[test]
 fn fresh_keepalive_checks_admission_without_callback_authentication() {
@@ -182,122 +159,6 @@ fn fresh_keepalive_checks_admission_without_callback_authentication() {
     assert!(!request.contains("\r\nSession: s\r\n"), "{request}");
 }
 
-#[test]
-fn both_versions_keepalive_is_explicit_cancellable_and_uses_the_same_session() {
-    for version in [Version::V1, Version::V2] {
-        for method in [KeepaliveMethod::Options, KeepaliveMethod::GetParameter] {
-            let (mut native, peer) = connected(version);
-            pump(&mut native, Duration::from_millis(25)).unwrap();
-            assert!(peer.requests.try_recv().is_err());
-            assert!(
-                native
-                    .configure_keepalive("missing", Some(configuration(method)))
-                    .is_err()
-            );
-            let cancel = native
-                .configure_keepalive("s", Some(configuration(method)))
-                .unwrap()
-                .unwrap();
-            let until = Instant::now() + Duration::from_secs(1);
-            let mut sent = false;
-            loop {
-                if let Some(event) = native.maintain(|_| None).unwrap() {
-                    assert_eq!(event.session, "s");
-                    match event.kind {
-                        KeepaliveEventKind::Sent => sent = true,
-                        KeepaliveEventKind::Response { status } => {
-                            assert_eq!(status, 200);
-                            break;
-                        }
-                        _ => panic!("{event:?}"),
-                    }
-                }
-                native.receive_step().0.unwrap();
-                assert!(Instant::now() < until);
-                thread::sleep(Duration::from_millis(1));
-            }
-            assert!(sent);
-            let request = peer.requests.try_recv().unwrap();
-            assert!(request.starts_with(match method {
-                KeepaliveMethod::Options => "OPTIONS ",
-                KeepaliveMethod::GetParameter => "GET_PARAMETER ",
-            }));
-            assert!(request.contains("Session: s\r\n"));
-            cancel.cancel();
-            pump(&mut native, Duration::from_millis(35)).unwrap();
-            assert!(peer.requests.try_recv().is_err());
-            assert!(!native.maintenance_pending());
-            assert!(native.keepalive_status("s").is_none());
-            drop(native);
-            drop(peer);
-        }
-    }
-}
-#[test]
-fn negative_keepalive_stops_its_cycle_without_replaying_or_closing_the_connection() {
-    let (mut native, peer) = connected(Version::V2);
-    peer.status.store(455, Ordering::Release);
-    native
-        .configure_keepalive("s", Some(configuration(KeepaliveMethod::GetParameter)))
-        .unwrap();
-    let events = pump(&mut native, Duration::from_millis(65)).unwrap();
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, KeepaliveEventKind::Response { status: 455 }))
-    );
-    assert_eq!(peer.requests.try_iter().count(), 1);
-    peer.status.store(200, Ordering::Release);
-    native
-        .request(
-            "OPTIONS",
-            URI,
-            &[("Session", "s")],
-            &[],
-            Duration::from_secs(1),
-        )
-        .0
-        .unwrap();
-    receive(&mut native);
-    assert!(peer.requests.try_recv().unwrap().starts_with("OPTIONS "));
-}
-#[test]
-fn cancelling_an_inflight_cycle_retains_its_response_deadline_and_the_confirmed_state() {
-    let (mut native, peer) = connected(Version::V1);
-    peer.status.store(0, Ordering::Release);
-    let cancel = native
-        .configure_keepalive(
-            "s",
-            Some(Keepalive {
-                response_timeout: Duration::from_millis(30),
-                ..configuration(KeepaliveMethod::Options)
-            }),
-        )
-        .unwrap()
-        .unwrap();
-    let until = Instant::now() + Duration::from_secs(1);
-    loop {
-        match native.maintain(|_| None) {
-            Ok(Some(event)) if matches!(event.kind, KeepaliveEventKind::Sent) => cancel.cancel(),
-            Ok(_) => {
-                native.receive_step().0.unwrap();
-            }
-            Err(failure) => {
-                assert_eq!(failure.error, Error::TIMEOUT);
-                assert!(failure.dispatch.may_have_been_sent);
-                assert_eq!(failure.dispatch.sequence, 2);
-                assert_eq!(
-                    native.state("s", URI).unwrap(),
-                    Some(boundless_media::rtsp::TrackState::Ready)
-                );
-                break;
-            }
-        }
-        assert!(Instant::now() < until);
-        thread::sleep(Duration::from_millis(1));
-    }
-    assert_eq!(peer.requests.try_iter().count(), 1);
-}
 #[test]
 fn maintenance_waits_for_explicit_control_and_stops_after_teardown() {
     let (mut native, peer) = connected(Version::V1);
