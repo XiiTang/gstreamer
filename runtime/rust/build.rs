@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{env, ffi::OsString, fs, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-env-changed=BOUNDLESS_MEDIA_PREFIX");
     let prefix = PathBuf::from(env::var_os("BOUNDLESS_MEDIA_PREFIX").expect(
@@ -12,8 +12,18 @@ fn main() {
     )
     .expect("Invalid private media build provenance");
     let source = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    // Cargo can share this checkout across users. Trust only the worktree
+    // containing runtime/rust for these provenance queries.
+    let root = source
+        .ancestors()
+        .nth(2)
+        .expect("Missing media checkout root");
+    let mut safe_directory = OsString::from("safe.directory=");
+    safe_directory.push(root);
     let git = |argument: &str| {
         let output = Command::new("git")
+            .arg("-c")
+            .arg(&safe_directory)
             .arg("-C")
             .arg(&source)
             .args(["rev-parse", argument])

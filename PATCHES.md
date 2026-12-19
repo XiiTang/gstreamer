@@ -1,5 +1,15 @@
 # Boundless patches
 
+## Verify the media source in a shared Cargo checkout
+
+Boundless relies on the private Rust bridge to match the checkout and HEAD
+to the native build before linking. Upstream has no such bridge. When another
+user populated Cargo's cache, give each Git query a command-local
+`safe.directory` for the checkout root. Git errors still stop the build.
+To exercise this, build boundless-media under two Windows identities sharing
+one Cargo home with separate build outputs. Confirm the second identity's
+plain Git query refuses the checkout and the build succeeds (Boundless #2586).
+
 ## Preserve Digest counts on retry discard
 
 http-auth 73ddc424 counts an answer when generated. The private RTSP
