@@ -21,6 +21,8 @@ original header bytes even when EOF or cancellation interrupts the body.
 Stock 1.28.9 has no runtime capture API. Record the
 builder boundary without changing the read result or raw bytes. Retire with
 the private bridge. Run rtsp_transport and the Rust rtsp integration tests.
+The truncated capture test bounds the peer read so even a request missing
+its final blank line fails while the writer stays open.
 
 ## Verify the media source in a shared Cargo checkout
 

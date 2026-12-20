@@ -321,6 +321,7 @@ fn truncated_capture_keeps_the_native_head_boundary() {
         ),
     ] {
         let (stream, mut server) = UnixStream::pair().unwrap();
+        server.set_read_timeout(Some(GUARD)).unwrap();
         let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
         client.request("OPTIONS", URI, &[], &[], SECOND).0.unwrap();
         request(&mut server);
