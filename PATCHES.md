@@ -314,7 +314,12 @@ The private `rtp_pli_retention` regression waits for an extra-word PLI to
 reach the native RTCP receiver and checks that a valid local PLI goes out.
 
 At private codec materialization and parameter insertion, bound backing
-and send one typed native fact for a limit that actually fired. Stock codec
+and send one typed native fact for a limit that actually fired. At the access
+unit bound, the H.264 and H.265 depayloaders use their own soft reset, which
+clears the fragmentation unit and picture state together with the adapters.
+Later fragments of the dropped unit are then skipped. The Rust test
+`a_unit_after_the_access_unit_bound_leaves_the_limit_error` queues packets
+behind the bound before the first read (Boundless #3389). Stock codec
 fragment limits do not cap retained parameter arrays. The private RTP bus
 now keeps the first domain/code and a count. The stock bus still owns its
 usual sync contract. Private Stop retains its NULL assessment and fences

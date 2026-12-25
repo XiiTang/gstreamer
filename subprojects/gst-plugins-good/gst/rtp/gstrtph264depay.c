@@ -1309,8 +1309,9 @@ gst_rtp_h264_depay_process (GstRTPBaseDepayload * depayload, GstRTPBuffer * rtp)
     if (gst_adapter_available (rtph264depay->adapter) + gst_adapter_available (rtph264depay->picture_adapter)
         + 2 * (gsize) gst_rtp_buffer_get_payload_len (rtp) + 1024 > 16 * 1024 * 1024) {
       gst_rtp_materialization_limit (GST_ELEMENT (rtph264depay));
-      gst_adapter_clear (rtph264depay->adapter);
-      gst_adapter_clear (rtph264depay->picture_adapter);
+      /* The fragmentation unit and picture state describe the adapters'
+       * content, so they go together. */
+      gst_rtp_h264_depay_reset (rtph264depay, FALSE);
       return NULL;
     }
 
