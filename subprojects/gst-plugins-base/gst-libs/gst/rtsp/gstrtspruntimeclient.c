@@ -170,6 +170,9 @@ session_header (GstRTSPVersion version, GstRTSPMessage *message, gboolean retire
     return NULL;
   if (gst_rtsp_message_get_header (message, GST_RTSP_HDR_SESSION, NULL, 1) == GST_RTSP_OK)
     return NULL;
+  /* g_strsplit() returns no element at all for an empty string */
+  if (!*value)
+    return NULL;
   gchar **parts = g_strsplit (value, ";", 2);
   gchar *id = g_strstrip (parts[0]);
   gboolean valid = gst_rtsp_runtime_session_id (version, id);

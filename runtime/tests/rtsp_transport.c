@@ -578,6 +578,7 @@ versioned_transport (void)
     "RTP/AVP/UDP/extra;unicast",
     "RTP/AVP;dest_addr=\":8\"",
     "RTP/AVP;unicast;ssrc=1",
+    "RTP/AVP;unicast;ssrc=",
     "RTP/AVP/TCP;unicast;interleaved=0-1;src_addr=\":9\"",
     "RTP/AVP/TCP;unicast;interleaved=1-",
     "RTP/AVP/TCP;unicast;interleaved=2-1",
@@ -589,6 +590,9 @@ versioned_transport (void)
   g_assert_cmpint (
       gst_rtsp_transport_parse_version ("RTP/AVP;unicast;client_port=no", GST_RTSP_VERSION_1_0, t),
       <, 0);
+  g_assert_cmpint (gst_rtsp_transport_parse_version ("RTP/AVP;unicast;client_port=5000-5001;ssrc=",
+                                                     GST_RTSP_VERSION_1_0, t),
+                   <, 0);
   gst_rtsp_transport_free (t);
   gst_rtsp_transport_free (copy);
   g_print ("PASS version-specific native Transport tuples, IPv6, SSRC list and strict rejection\n");

@@ -1,5 +1,19 @@
 # Boundless patches
 
+## Refuse empty RTSP ssrc and Session values
+
+`g_strsplit` returns no element for an empty string. The private SSRC list
+in `gst_rtsp_transport_parse` and the private `session_header` read the first
+element without checking for one. An empty `ssrc` parameter now makes the
+transport invalid, as RFC 2326 section 12.39 and RFC 7826 section 18.54
+require a value, and an empty Session is not a session identifier. Stock
+1.28.9 parses one number for `ssrc` and has no private client. Boundless
+src/protocols/rtsp/worker.rs relies on both refusals. `runtime/tests/rtsp_transport.c`
+checks the transport in both versions, and the Rust
+`empty_ssrc_and_session_values_in_a_request_are_refused` and
+`an_empty_ssrc_in_a_returned_transport_is_refused` check requests and
+responses (Boundless #3441).
+
 ## Observe partial RTSP input consumption before cancelling
 
 Boundless src/protocols/rtsp/worker.rs depends on partial raw evidence.

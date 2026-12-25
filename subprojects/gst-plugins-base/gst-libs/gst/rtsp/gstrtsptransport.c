@@ -647,6 +647,9 @@ gst_rtsp_transport_parse (const gchar * str, GstRTSPTransport * transport)
     } else if (g_str_has_prefix (split[i], "ssrc=")) {
       guint64 ssrc;
       RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_SSRC);
+      /* g_strsplit() returns no element at all for an empty string */
+      if (split[i][5] == '\0')
+        goto invalid_transport;
       gchar **values = g_strsplit (split[i] + 5, "/", 0);
       transport->ssrcs = g_array_new (FALSE, FALSE, sizeof (guint32));
       for (guint v = 0; values[v]; v++) {
