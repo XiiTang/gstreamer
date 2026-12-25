@@ -542,6 +542,75 @@ GST_START_TEST (test_rtph264depay_fu_a)
 
 GST_END_TEST;
 
+static GstBuffer *
+create_rtp_packet (guint16 seq, const guint8 * header, guint header_size,
+    guint payload_size)
+{
+  GstBuffer *buffer = gst_rtp_buffer_new_allocate (payload_size, 0, 0);
+  GstRTPBuffer rtp = GST_RTP_BUFFER_INIT;
+  guint8 *payload;
+
+  fail_unless (gst_rtp_buffer_map (buffer, GST_MAP_WRITE, &rtp));
+  gst_rtp_buffer_set_payload_type (&rtp, 96);
+  gst_rtp_buffer_set_seq (&rtp, seq);
+  payload = gst_rtp_buffer_get_payload (&rtp);
+  memset (payload, 0, payload_size);
+  memcpy (payload, header, header_size);
+  gst_rtp_buffer_unmap (&rtp);
+
+  return buffer;
+}
+
+/* The access unit bound drops the fragments held so far. The next unit starts
+ * afresh: finishing the dropped one would log criticals, which fail a check
+ * test. */
+GST_START_TEST (test_rtph264depay_unit_after_access_unit_bound)
+{
+  static const guint8 fu_start[] = { 0x7c, 0x81 };
+  static const guint8 fu_middle[] = { 0x7c, 0x01 };
+  static const guint8 slice[] = { 0x41, 0x00, 0x01 };
+  const guint size = 60000;
+  /* The last fragment passes the bound: what is held, twice the payload and
+   * 1024 bytes together exceed 16 MiB. */
+  const guint fragments =
+      (16 * 1024 * 1024 - 1024 - 2 * size) / (size - 2) + 2;
+  GstHarness *h = gst_harness_new ("rtph264depay");
+  GstBus *bus = gst_bus_new ();
+  GstMessage *message;
+  GError *error = NULL;
+  guint i;
+
+  gst_element_set_bus (h->element, bus);
+  gst_harness_set_caps_str (h,
+      "application/x-rtp,media=video,clock-rate=90000,encoding-name=H264",
+      "video/x-h264,alignment=au,stream-format=byte-stream");
+
+  for (i = 0; i < fragments; i++) {
+    fail_unless (gst_bus_pop_filtered (bus, GST_MESSAGE_ERROR) == NULL);
+    fail_unless_equals_int (gst_harness_push (h, create_rtp_packet (i,
+                i == 0 ? fu_start : fu_middle, 2, size)), GST_FLOW_OK);
+  }
+
+  message = gst_bus_pop_filtered (bus, GST_MESSAGE_ERROR);
+  fail_unless (message != NULL);
+  gst_message_parse_error (message, &error, NULL);
+  fail_unless (g_error_matches (error,
+          g_quark_from_static_string ("gst-runtime-rtp-limit"), 1));
+  g_error_free (error);
+  gst_message_unref (message);
+
+  for (i = 0; i < 2; i++)
+    fail_unless_equals_int (gst_harness_push (h, create_rtp_packet (fragments +
+                i, slice, sizeof (slice), sizeof (slice))), GST_FLOW_OK);
+  fail_unless_equals_int (gst_harness_buffers_in_queue (h), 0);
+
+  gst_element_set_bus (h->element, NULL);
+  gst_object_unref (bus);
+  gst_harness_teardown (h);
+}
+
+GST_END_TEST;
+
 GST_START_TEST (test_rtph264depay_fu_a_missing_start)
 {
   GstHarness *h = gst_harness_new ("rtph264depay");
@@ -1619,6 +1688,7 @@ rtph264_suite (void)
   tcase_add_test (tc_chain, test_rtph264depay_stap_a_marker);
   tcase_add_test (tc_chain, test_rtph264depay_fu_a);
   tcase_add_test (tc_chain, test_rtph264depay_fu_a_missing_start);
+  tcase_add_test (tc_chain, test_rtph264depay_unit_after_access_unit_bound);
 
   tc_chain = tcase_create ("rtph264pay");
   suite_add_tcase (s, tc_chain);

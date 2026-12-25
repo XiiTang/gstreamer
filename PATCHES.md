@@ -341,7 +341,10 @@ unit bound, the H.264 and H.265 depayloaders use their own soft reset, which
 clears the fragmentation unit and picture state together with the adapters.
 Later fragments of the dropped unit are then skipped. The Rust test
 `a_unit_after_the_access_unit_bound_leaves_the_limit_error` queues packets
-behind the bound before the first read (Boundless #3389). Stock codec
+behind the bound before the first read, and
+`test_rtph264depay_unit_after_access_unit_bound` in the `elements_rtph264`
+suite checks that the H.264 depayloader finishes no dropped unit (Boundless
+#3389). Stock codec
 fragment limits do not cap retained parameter arrays. The private RTP bus
 now keeps the first domain/code and a count. The stock bus still owns its
 usual sync contract. Private Stop retains its NULL assessment and fences
