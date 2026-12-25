@@ -3592,6 +3592,16 @@ gst_rtp_jitter_buffer_chain (GstPad * pad, GstObject * parent,
     JBUF_WAIT_QUEUE (priv);
     if (priv->srcresult != GST_FLOW_OK)
       goto out_flushing;
+
+    /* The timer thread runs during the wait. It can move this packet's timer
+     * to the stats queue or free it, so look it up again. */
+    timer = rtp_timer_queue_find (priv->timers, seqnum);
+    if (is_rtx) {
+      if (!timer)
+        timer = rtp_timer_queue_find (priv->rtx_stats_timers, seqnum);
+      if (!timer)
+        goto unsolicited_rtx;
+    }
   }
 
   /* let's check if this buffer is too late, we can only accept packets with

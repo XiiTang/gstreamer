@@ -2131,6 +2131,91 @@ GST_START_TEST (test_rtx_buffer_arrives_after_lost_updates_rtx_stats)
 
 GST_END_TEST;
 
+static gpointer
+push_buffer_thread (gpointer data)
+{
+  gpointer *args = data;
+
+  return GINT_TO_POINTER (gst_harness_push (args[0], args[1]));
+}
+
+/* A late RTX packet waits for room in a full queue. Its statistics timer
+ * expires meanwhile, so the packet is dropped like any other unsolicited RTX
+ * packet and changes no statistics. */
+GST_START_TEST (test_rtx_stats_timer_expires_while_queue_is_full)
+{
+  GstHarness *h = gst_harness_new ("rtpjitterbuffer");
+  const guint capacity = 4096;
+  gint latency_ms = 100;
+  GstClockTime now = 1200 * GST_MSECOND;
+  guint32 rtptime = AS_TEST_BUF_RTP_TIME (now);
+  guint lost, missing, i;
+  GstEvent *event;
+  gpointer args[2];
+  GThread *thread;
+
+  g_object_set (h->element, "do-retransmission", TRUE,
+      "do-lost", TRUE, "rtx-max-retries", 1, NULL);
+  lost = construct_deterministic_initial_state (h, latency_ms);
+
+  /* Request this packet, then give it up. Its statistics timer runs for 1 s
+   * from here, the rtx-stats-timeout default. */
+  gst_harness_crank_single_clock_wait (h);
+  verify_rtx_event (h, lost, lost * TEST_BUF_DURATION, TEST_BUF_MS / 2,
+      TEST_BUF_DURATION);
+  gst_harness_crank_single_clock_wait (h);
+  verify_lost_event (h, lost, lost * TEST_BUF_DURATION, TEST_BUF_DURATION);
+  fail_unless (gst_clock_get_time (GST_ELEMENT_CLOCK (h->element)) +
+      GST_SECOND > now);
+
+  /* Shortly before that second ends, a second packet goes missing and the
+   * packets after it fill the queue. Request the packet no earlier than the
+   * full queue makes the element do so. */
+  g_object_set (h->element, "rtx-next-seqnum", FALSE, "rtx-delay-reorder", 0,
+      NULL);
+  gst_harness_set_time (h, now);
+  fail_unless_equals_int (GST_FLOW_OK, gst_harness_push (h,
+          generate_test_buffer_full (now, lost + 1, rtptime)));
+  gst_buffer_unref (gst_harness_pull (h));
+  missing = lost + 2;
+  for (i = 1; i <= capacity; i++)
+    fail_unless_equals_int (GST_FLOW_OK, gst_harness_push (h,
+            generate_test_buffer_full (now, missing + i, rtptime)));
+  fail_unless (gst_harness_try_pull_upstream_event (h) == NULL);
+
+  /* The request shows that the RTX packet is waiting for room. */
+  args[0] = h;
+  args[1] = generate_test_buffer_rtx (now, lost);
+  thread = g_thread_new ("late-rtx", push_buffer_thread, args);
+  event = gst_harness_pull_upstream_event (h);
+  fail_unless (event != NULL);
+  fail_unless (gst_structure_get_uint (gst_event_get_structure (event),
+          "seqnum", &i));
+  fail_unless_equals_int (missing, i);
+  gst_event_unref (event);
+  fail_unless (gst_harness_wait_for_clock_id_waits (h, 1, 60));
+
+  /* The timer expires, and the loss of the second packet empties the queue. */
+  gst_harness_set_time (h, now + 2 * GST_SECOND);
+  fail_unless (gst_harness_crank_single_clock_wait (h));
+  fail_unless_equals_int (GST_FLOW_OK, GPOINTER_TO_INT (g_thread_join
+          (thread)));
+
+  fail_unless (verify_jb_stats (h->element,
+          gst_structure_new ("application/x-rtp-jitterbuffer-stats",
+              "num-lost", G_TYPE_UINT64, (guint64) 2,
+              "num-late", G_TYPE_UINT64, (guint64) 0,
+              "num-duplicates", G_TYPE_UINT64, (guint64) 0,
+              "rtx-count", G_TYPE_UINT64, (guint64) 2,
+              "rtx-success-count", G_TYPE_UINT64, (guint64) 0,
+              "rtx-per-packet", G_TYPE_DOUBLE, 0.0,
+              "rtx-rtt", G_TYPE_UINT64, (guint64) 0, NULL)));
+
+  gst_harness_teardown (h);
+}
+
+GST_END_TEST;
+
 GST_START_TEST (test_rtx_rtt_larger_than_retry_timeout)
 {
   /* When RTT is larger than retry period we will send two or more requests
@@ -3742,6 +3827,7 @@ rtpjitterbuffer_suite (void)
   tcase_add_test (tc_chain, test_rtx_duplicate_packet_updates_rtx_stats);
   tcase_add_test (tc_chain,
       test_rtx_buffer_arrives_after_lost_updates_rtx_stats);
+  tcase_add_test (tc_chain, test_rtx_stats_timer_expires_while_queue_is_full);
   tcase_add_test (tc_chain, test_rtx_rtt_larger_than_retry_timeout);
   tcase_add_test (tc_chain, test_rtx_no_request_if_time_past_retry_period);
   tcase_add_test (tc_chain, test_rtx_same_delay_and_retry_timeout);

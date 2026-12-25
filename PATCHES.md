@@ -313,6 +313,15 @@ Only a PLI with empty FCI can refresh that timestamp, as required by RFC
 The private `rtp_pli_retention` regression waits for an extra-word PLI to
 reach the native RTCP receiver and checks that a valid local PLI goes out.
 
+The jitterbuffer reports full at 4,096 packets or just under 16 MiB, below
+stock's 10,000 packets, so its input chain waits for room more often. The
+wait releases the lock, and the timer thread can move or free the timer of the
+waiting packet. Look the timer up again after the wait, and drop a
+retransmission whose timer is gone as unsolicited. Upstream 1.28.9 and main at
+`3e29c9a776` keep the earlier pointer. `test_rtx_stats_timer_expires_while_queue_is_full`
+in the `elements_rtpjitterbuffer` suite holds a retransmission at the full
+queue until its timer expires and checks the statistics (Boundless #3222).
+
 At private codec materialization and parameter insertion, bound backing
 and send one typed native fact for a limit that actually fired. At the access
 unit bound, the H.264 and H.265 depayloaders use their own soft reset, which
