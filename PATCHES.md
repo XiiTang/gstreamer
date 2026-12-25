@@ -161,7 +161,15 @@ cleanup attributes. The Windows RTSP suite exercises the native build and
 The private selector for Boundless rtsp/media.rs decodes SDP names and
 information before exposing text, checks mono G.711 channels and reads
 complete feedback tokens from the SDP attributes. Stock 1.28.9 flattens
-distinct attributes to the same caps key. Keep those caps intact.
+distinct attributes to the same caps key. Keep those caps intact in the
+description. The selection made from them keeps only the rtpmap and the format
+parameters that the payload elements read. Stock parsing turns every fmtp key
+into a caps field, and the RTP session and jitterbuffer take reference clocks,
+header extensions and source names from the same caps, which no fmtp line may
+set. Requested feedback is added from the settings. `runtime/tests/sdp_selection.c`
+checks the selected fields, and the Rust
+`an_fmtp_line_cannot_name_a_clock_to_contact` checks a bound track (Boundless
+#3413).
 Configure the internal engine for the negotiated AVPF profile even with
 no actions enabled. The RTSP media tests check its profile, actual PLI,
 Latin-1 and mono selection before socket transfer. The Session transport

@@ -25,11 +25,44 @@ check (const char *tail, GstRuntimeRtpSettings *settings, const char *profile, c
   gst_runtime_sdp_free (s);
   g_free (body);
 }
+/* Only the rtpmap and the parameters of a format reach its caps. */
+static void
+fields_of_a_format (void)
+{
+  GstRuntimeRtpSettings settings = { .ssrc = 1, .payload_type = 96, .clock_rate = 90000 };
+  const char *body
+      = HEADER "m=video 0 RTP/AVPF 96\r\na=control:track\r\na=rtpmap:96 H264/90000\r\n"
+               "a=rtcp-fb:96 nack pli\r\na=rtcp-fb:96 transport-cc\r\n"
+               "a=fmtp:96 packetization-mode=1; Profile-Level-Id=42E01F; "
+               "sprop-parameter-sets=Z0IAH5WoFAFuQA==,aM4G4g==; a-ts-refclk=local; "
+               "a-mediaclk=direct=0; extmap-5=urn:example; ssrc-7-cname=x; rtcp-fb-nack=1; "
+               "unknown=1\r\n";
+  GstRuntimeSdp *s = NULL;
+  g_assert_cmpint (gst_runtime_sdp_new ((const guint8 *)body, strlen (body), &s), ==, 0);
+  GstCaps *caps = NULL;
+  g_assert_cmpint (gst_runtime_sdp_select (s, 0, "rtsp://localhost/media/",
+                                           "rtsp://localhost/media/track", "AVPF", "tcp", FALSE,
+                                           &settings, &caps),
+                   ==, 0);
+  GstCaps *expected = gst_caps_new_simple (
+      "application/x-rtp", "media", G_TYPE_STRING, "video", "payload", G_TYPE_INT, 96,
+      "clock-rate", G_TYPE_INT, 90000, "encoding-name", G_TYPE_STRING, "H264",
+      "packetization-mode", G_TYPE_STRING, "1", "profile-level-id", G_TYPE_STRING, "42e01f",
+      "sprop-parameter-sets", G_TYPE_STRING, "Z0IAH5WoFAFuQA==,aM4G4g==", NULL);
+  gchar *text = gst_caps_to_string (caps);
+  if (!gst_caps_is_equal (caps, expected))
+    g_error ("unexpected selection: %s", text);
+  g_free (text);
+  gst_caps_unref (expected);
+  gst_runtime_sdp_selection_free (caps);
+  gst_runtime_sdp_free (s);
+}
 #define CHECK(t, s, p, ok) check (t, s, p, "tcp", FALSE, "rtsp://localhost/media/track", ok)
 int
 main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
+  fields_of_a_format ();
   GstRuntimeRtpSettings s = { .ssrc = 1, .payload_type = 0, .clock_rate = 8000 };
   const char *pcmu = "m=audio 0 RTP/AVP 0\r\na=control:track\r\n";
   CHECK (pcmu, &s, "AVP", TRUE);

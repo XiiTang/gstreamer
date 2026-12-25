@@ -577,6 +577,33 @@ direction_matches (GstRuntimeSdp *s, guint media, gboolean record)
     }
   return ((local ? local : inherited) & (record ? 1 : 2)) != 0;
 }
+/* What a description may set in the caps of a selected format: its rtpmap and
+ * the parameters the payload elements read. The SDP parser turns every fmtp key
+ * into a caps field, and the RTP session and jitterbuffer read fields of the
+ * same caps that name clocks, header extensions and sources. The peer declares
+ * none of those through an fmtp line. Feedback comes from the settings. */
+static const gchar *const format_fields[]
+    = { "media", "payload", "clock-rate", "encoding-name", "encoding-params",
+        /* H264 (RFC 6184), profile-level-id also MPEG4-GENERIC */
+        "packetization-mode", "profile", "profile-level-id", "sprop-parameter-sets",
+        /* H265 (RFC 7798) */
+        "sprop-max-don-diff", "sprop-vps", "sprop-sps", "sprop-pps", "profile-id", "tier-flag",
+        "level-id",
+        /* JPEG frames past the 2040 pixels of RFC 2435 */
+        "x-dimensions",
+        /* Opus (RFC 7587) */
+        "stereo", "sprop-stereo", "sprop-maxcapturerate",
+        /* MPEG4-GENERIC (RFC 3640) */
+        "mode", "config", "streamtype", "sizelength", "indexlength", "indexdeltalength",
+        "ctsdeltalength", "dtsdeltalength", "randomaccessindication", "streamstateindication",
+        "auxiliarydatasizelength", "constantsize", "constantduration", "maxdisplacement", NULL };
+static gboolean
+format_field (const GstIdStr *name, GValue *value, gpointer data)
+{
+  (void)value;
+  (void)data;
+  return g_strv_contains (format_fields, gst_id_str_as_str (name));
+}
 int
 gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const gchar *uri,
                         const gchar *profile, const gchar *lower, gboolean record,
@@ -626,6 +653,7 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
   GstCaps *result = gst_caps_copy (caps);
   gst_structure_set_name (gst_caps_get_structure (result, 0), "application/x-rtp");
   GstStructure *normalized = gst_caps_get_structure (result, 0);
+  gst_structure_filter_and_map_in_place_id_str (normalized, format_field, NULL);
   const gchar *hex_fields[] = { "config", "profile-level-id" };
   for (guint i = 0; i < G_N_ELEMENTS (hex_fields); i++)
     {
