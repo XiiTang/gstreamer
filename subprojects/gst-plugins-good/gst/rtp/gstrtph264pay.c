@@ -806,6 +806,18 @@ next_start_code (const guint8 * data, guint size)
   return size;
 }
 
+/* The size of a byte-stream NAL unit without its trailing zero bytes. It is 0
+ * when nothing but zero bytes separates two start codes: no NAL unit ends in
+ * a zero byte, so there is none there. */
+static guint
+nal_size_without_padding (const guint8 * data, guint size)
+{
+  while (size > 0 && data[size - 1] == 0x0)
+    size--;
+
+  return size;
+}
+
 static gboolean
 gst_rtp_h264_pay_decode_nal (GstRtpH264Pay * payloader,
     const guint8 * data, guint size, GstClockTime dts, GstClockTime pts)
@@ -1499,6 +1511,7 @@ gst_rtp_h264_pay_handle_buffer (GstRTPBasePayload * basepayload,
     gst_buffer_unref (buffer);
   } else {
     guint next;
+    guint last_nal = 0;
     gboolean update = FALSE;
 
     if (buffer) {
@@ -1554,8 +1567,12 @@ gst_rtp_h264_pay_handle_buffer (GstRTPBasePayload * basepayload,
     GST_DEBUG_OBJECT (basepayload,
         "found first start at %u, bytes left %" G_GSIZE_FORMAT, next, size);
 
-    /* first pass to locate NALs and parse SPS/PPS */
-    while (size > 4) {
+    /* first pass to locate NALs and parse SPS/PPS. A start code at the end of
+     * aligned input is consumed here too, so that it does not stay in the
+     * adapter and lend its timestamp to the next input buffer. */
+    while (size >= 3) {
+      gboolean has_nal;
+
       /* skip start code */
       data += 3;
       size -= 3;
@@ -1583,6 +1600,10 @@ gst_rtp_h264_pay_handle_buffer (GstRTPBasePayload * basepayload,
       GST_DEBUG_OBJECT (basepayload, "found next start at %u of size %u", next,
           nal_len);
 
+      has_nal = nal_size_without_padding (data, nal_len) > 0;
+      if (has_nal)
+        last_nal = nal_queue->len;
+
       if (rtph264pay->sprop_parameter_sets != NULL) {
         /* explicitly set profile and sprop, use those */
         if (rtph264pay->update_caps) {
@@ -1599,7 +1620,7 @@ gst_rtp_h264_pay_handle_buffer (GstRTPBasePayload * basepayload,
           GST_DEBUG ("outcaps update: sprop-parameter-sets=%s",
               rtph264pay->sprop_parameter_sets);
         }
-      } else {
+      } else if (has_nal) {
         /* We know our stream is a valid H264 NAL packet,
          * go parse it for SPS/PPS to enrich the caps */
         /* order: make sure to check nal */
@@ -1636,12 +1657,18 @@ gst_rtp_h264_pay_handle_buffer (GstRTPBasePayload * basepayload,
        * In case we're not at the end of the buffer we know the next block
        * starts with 0x000001 so all the 0x00 bytes at the end of this one are
        * trailing 0x0 that can be discarded */
-      size = nal_len;
-      data = gst_adapter_map (rtph264pay->adapter, size);
-      if (i + 1 != nal_queue->len || !draining)
-        for (; size > 1 && data[size - 1] == 0x0; size--)
-          /* skip */ ;
-
+      size = 0;
+      if (nal_len > 0) {
+        data = gst_adapter_map (rtph264pay->adapter, nal_len);
+        size = nal_size_without_padding (data, nal_len);
+      }
+      if (size == 0) {
+        /* nothing between two start codes, skip */
+        gst_adapter_flush (rtph264pay->adapter, nal_len);
+        continue;
+      }
+      if (i + 1 == nal_queue->len && draining)
+        size = nal_len;
 
       /* If it's the last nal unit we have in non-bytestream mode, we can
        * assume it's the end of an access-unit
@@ -1650,7 +1677,7 @@ gst_rtp_h264_pay_handle_buffer (GstRTPBasePayload * basepayload,
        * actually payload the NAL so we can know if the current NAL is
        * the last one of an access unit or not if we are in bytestream mode
        */
-      if (i == nal_queue->len - 1) {
+      if (i == last_nal) {
         if (rtph264pay->alignment == GST_H264_ALIGNMENT_AU ||
             marker || draining)
           end_of_au = TRUE;

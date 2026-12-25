@@ -1,5 +1,18 @@
 # Boundless patches
 
+## Skip empty units in H.264 byte-stream input
+
+Two start codes separated by nothing, or only by zero bytes, hold no NAL
+unit. The byte-stream path of `gst_rtp_h264_pay_handle_buffer` listed such a
+unit anyway and asserted that it had data. It now skips the unit, as the H.265
+payloader does. The unit before it can still end the access unit, and a
+start code that ends aligned input is consumed with that input, so the next
+buffer keeps its own timestamp. Upstream 1.28.9 and main at `3e29c9a776` have
+the same assertion. Boundless src/protocols/media.rs passes a Program's
+frames here without parsing them. Retire this when a release handles the empty
+unit. The Rust test `an_empty_h264_unit_is_skipped` sends such frames over
+UDP (Boundless #3425).
+
 ## Refuse empty RTSP ssrc and Session values
 
 `g_strsplit` returns no element for an empty string. The private SSRC list
