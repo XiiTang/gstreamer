@@ -48,7 +48,8 @@ int gst_runtime_rtp_session_write (GstRuntimeRtpSession *session, int port, cons
 GST_API
 int gst_runtime_rtp_session_try_write (GstRuntimeRtpSession *session, int port, const guint8 *data,
                                        gsize length);
-/* GST_FLOW_CUSTOM_ERROR_1 refuses an unrepresentable JPEG before admission. */
+/* GST_FLOW_CUSTOM_ERROR_1 refuses an unrepresentable JPEG before admission.
+ * GST_FLOW_CUSTOM_ERROR_2 means the bound H264 mode cannot send frames. */
 GST_API
 int gst_runtime_rtp_session_try_write_frame (GstRuntimeRtpSession *session, const guint8 *data,
                                              gsize length, guint64 pts, guint64 duration);

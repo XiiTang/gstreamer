@@ -22,7 +22,7 @@ struct _GstRuntimeRtpSession
   GstElement *encoder, *decoder, *jitter, *rtx_send, *rtx_receive;
   GstRuntimeRtxSettings rtx;
   GstCaps *rtp_caps;
-  gboolean encoded, jpeg;
+  gboolean encoded, jpeg, single_nal;
   GstBus *bus;
   GstRuntimeRtpSettings settings;
   gint stopped;
@@ -240,6 +240,13 @@ new_session (const GstRuntimeRtpSettings *settings,
       GstCaps *selected = gst_caps_intersect (s->rtp_caps, settings->negotiated_caps);
       gst_caps_unref (s->rtp_caps);
       s->rtp_caps = selected;
+      /* SETUP can omit mode. A later RECORD cannot change the selected
+       * packetization mode or stop our H264 payloader fragmenting a NAL. */
+      if (codec.format == GST_RUNTIME_PAYLOAD_H264)
+        {
+          const GstStructure *format = gst_caps_get_structure (selected, 0);
+          s->single_nal = g_strcmp0 (gst_structure_get_string (format, "packetization-mode"), "1") != 0;
+        }
     }
   if (settings->feedback & 1)
     gst_caps_set_simple (s->rtp_caps, "rtcp-fb-nack", G_TYPE_BOOLEAN, TRUE, NULL);
@@ -443,6 +450,8 @@ gst_runtime_rtp_session_try_write_frame (GstRuntimeRtpSession *s, const guint8 *
     return GST_FLOW_ERROR;
   if (g_atomic_int_get (&s->stopped))
     return GST_FLOW_FLUSHING;
+  if (s->single_nal)
+    return GST_FLOW_CUSTOM_ERROR_2;
   g_mutex_lock (&s->writers[0]);
   GstAppSrc *source = GST_APP_SRC (s->source[0]);
   int result;

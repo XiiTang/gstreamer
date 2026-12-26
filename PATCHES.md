@@ -1088,6 +1088,14 @@ template open and check the direction in the private SDP selector.
 for both directions and refusal of interleaved mode 2. Recording still
 requires mode 1 because the payloader can fragment frames.
 
+A Ready binding can enter Recording after selection, even when SETUP
+omits the mode. The private session retains the selected single-NAL
+restriction and refuses frame submission before enqueue, leaving playback
+available. Stock H264 payloading can fragment the frame and has no such
+binding check. The sdp_selection send_after_selection cases exercise
+default and explicit mode 0 and mode 1 after the selection has been freed.
+Boundless RTSP reports the unsupported send on that binding.
+
 ## SETUP reply Transport extensions
 
 Stock transport parsing ignores empty fields and warns on unknown

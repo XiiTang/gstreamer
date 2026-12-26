@@ -1,4 +1,6 @@
 #include "gstruntimesdp.h"
+#include "test_notify.h"
+#include "test_sink.h"
 #include <string.h>
 #define HEADER "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=test\r\nt=0 0\r\n"
 static void
@@ -57,12 +59,47 @@ fields_of_a_format (void)
   gst_runtime_sdp_selection_free (caps);
   gst_runtime_sdp_free (s);
 }
+static void
+send_after_selection (const char *fmtp, int expected)
+{
+  gchar *body = g_strconcat (HEADER "m=video 0 RTP/AVP 96\r\na=control:track\r\n"
+                                    "a=rtpmap:96 H264/90000\r\n", fmtp, NULL);
+  GstRuntimeSdp *s = NULL;
+  g_assert_cmpint (gst_runtime_sdp_new ((guint8 *)body, strlen (body), &s), ==, 0);
+  GstRuntimePayloadSettings codec = { .format = GST_RUNTIME_PAYLOAD_H264, .mtu = 512,
+                                      .ssrc = 1, .payload_type = 96, .clock_rate = 90000 };
+  GstRuntimeRtpSettings settings = { .ssrc = 1, .payload_type = 96, .clock_rate = 90000,
+                                    .payload = &codec };
+  GstCaps *caps = NULL;
+  g_assert_cmpint (gst_runtime_sdp_select (s, 0, "rtsp://localhost/media/",
+                                           "rtsp://localhost/media/track", "AVP", "tcp", FALSE,
+                                           &settings, &caps), ==, 0);
+  settings.negotiated_caps = caps;
+  TestSink facts = {0};
+  GstRuntimeDiagnosticSink sink = test_sink (&facts);
+  GstRuntimeRtpSession *session = gst_runtime_rtp_session_new (&settings, &sink, test_notify ());
+  g_assert_nonnull (session);
+  gst_runtime_sdp_selection_free (caps);
+  gst_runtime_sdp_free (s);
+  g_free (body);
+  guint8 nal[1024];
+  memset (nal, 1, sizeof (nal));
+  memcpy (nal, "\0\0\0\1\x65", 5);
+  g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (session, nal, sizeof (nal), 0,
+                                                            GST_CLOCK_TIME_NONE), ==, expected);
+  gst_runtime_rtp_session_free (session);
+  test_sink_assert_none (&facts);
+}
+
 #define CHECK(t, s, p, ok) check (t, s, p, "tcp", FALSE, "rtsp://localhost/media/track", ok)
 int
 main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
   fields_of_a_format ();
+  send_after_selection ("", GST_FLOW_CUSTOM_ERROR_2);
+  send_after_selection ("a=fmtp:96 packetization-mode=0\r\n", GST_FLOW_CUSTOM_ERROR_2);
+  send_after_selection ("a=fmtp:96 packetization-mode=1\r\n", GST_FLOW_OK);
   GstRuntimeRtpSettings s = { .ssrc = 1, .payload_type = 0, .clock_rate = 8000 };
   const char *pcmu = "m=audio 0 RTP/AVP 0\r\na=control:track\r\n";
   CHECK (pcmu, &s, "AVP", TRUE);
