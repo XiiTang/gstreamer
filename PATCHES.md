@@ -1201,3 +1201,11 @@ RTP and RTSP the sequence range, latency, queue use and request count.
 The 32-entry native notice queue reports overwritten notices with the next
 one. runtime/tests/rtp_faststart.c drives a held consumer with and without
 RTX and checks the lost event, pressure facts, discontinuity and stop.
+
+## Require three RTSP status digits before classifying replies
+
+Upstream accepts numeric prefixes and codes below 100. The runtime RTSP
+worker can then wait through an invalid reply as though it were provisional.
+Use the existing parse error and capture path. Keep timeout and close handling.
+runtime/tests/rtsp_transport.c sends malformed statuses ahead of a valid reply
+on the same CSeq. Retire when upstream enforces the status grammar.

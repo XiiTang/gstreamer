@@ -706,10 +706,32 @@ invalid_setup_reply (GstRTSPVersion version, const gchar *value, const gchar *su
   close (pair[1]);
 }
 
+static void
+status_digits (void)
+{
+  const char *invalid[] = { "2O0", "20", "099", "+20", "2000" };
+  for (guint i = 0; i < G_N_ELEMENTS (invalid); i++)
+    {
+      int peer;
+      GstRTSPConnection *conn = connection (&peer, 1024);
+      gchar *wire = g_strdup_printf ("RTSP/2.0 %s OK\r\nCSeq: 1\r\n\r\n"
+                                     "RTSP/2.0 200 OK\r\nCSeq: 1\r\n\r\n", invalid[i]);
+      g_assert_cmpint (write (peer, wire, strlen (wire)), ==, strlen (wire));
+      GstRTSPMessage message = { 0 };
+      g_assert_cmpint (gst_rtsp_connection_receive_usec (conn, &message, 1000000), ==,
+                       GST_RTSP_EPARSE);
+      gst_rtsp_message_unset (&message);
+      gst_rtsp_connection_free (conn);
+      close (peer);
+      g_free (wire);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
+  status_digits ();
   roundtrip (GST_RTSP_VERSION_1_0, "1.0");
   roundtrip (GST_RTSP_VERSION_2_0, "2.0");
   versioned_transport ();

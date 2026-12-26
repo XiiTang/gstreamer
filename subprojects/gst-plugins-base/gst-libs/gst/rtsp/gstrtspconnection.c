@@ -2607,7 +2607,9 @@ parse_response_status (guint8 * buffer, GstRTSPMessage * msg)
   if (parse_string (codestr, sizeof (codestr), &bptr) != GST_RTSP_OK)
     res = GST_RTSP_EPARSE;
   code = atoi (codestr);
-  if (G_UNLIKELY (*codestr == '\0' || code < 0 || code >= 600))
+  if (G_UNLIKELY (strlen (codestr) != 3 || !g_ascii_isdigit (codestr[0]) ||
+          !g_ascii_isdigit (codestr[1]) || !g_ascii_isdigit (codestr[2]) ||
+          code < 100 || code >= 600))
     res = GST_RTSP_EPARSE;
 
   while (g_ascii_isspace (*bptr))
