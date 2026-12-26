@@ -1167,3 +1167,14 @@ a relative track appended to the full base, preserving its scheme, host,
 port and query. No authority substitution or new request occurs. The
 sdp_selection fixture checks both spellings and changed origins and
 queries. Refusal, deadlines and cancellation are otherwise unchanged.
+
+## Accept camera session metadata at SDP selection
+
+The private precheck rejected bodies the upstream 1.28.10 parser reads.
+Allow unordered fields within scope, missing session metadata and
+noncanonical origin text on media descriptions. Ignore a vendor format
+name only outside the selected RTP section. Preserve original fields,
+line and token bounds, singleton rules and the control, direction,
+payload, clock, feedback and certificate checks used by bindMedia.
+sdp_selection covers missing and reordered fields, extra origin numbers
+and an unrelated application section. No changes to network or cleanup.

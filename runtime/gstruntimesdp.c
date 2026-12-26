@@ -70,7 +70,7 @@ static gboolean
 validate_value (char type, const char *value)
 {
   if (!*value)
-    return FALSE;
+    return type == 'o' || type == 's';
   if (type == 'v')
     return !strcmp (value, "0");
   if (strchr ("siuep", type))
@@ -101,8 +101,8 @@ validate_value (char type, const char *value)
   switch (type)
     {
     case 'o':
-      ok = ok && count == 6 && digits (parts[1]) && digits (parts[2]) && token (parts[3])
-           && token (parts[4]);
+      /* Neither the origin address nor the number of session identifiers
+       * supplies track identity. Retain the original field and token bounds. */
       break;
     case 'm':
       {
@@ -120,6 +120,10 @@ validate_value (char type, const char *value)
                 ok = token (parts[i]);
                 if (g_str_has_prefix (parts[2], "RTP/"))
                   {
+                    /* A camera may list a non-RTP format name on an unrelated
+                     * application section. It can never yield RTP caps. */
+                    if (!strcmp (parts[0], "application") && !digits (parts[i]))
+                      continue;
                     ok = ok && decimal (parts[i], 127);
                     if (ok)
                       {
@@ -210,7 +214,8 @@ fields (GstRuntimeSdp *s, const guint8 *data, gsize length)
 static gboolean
 parse_lines (GstRuntimeSdp *s, const gchar *charset)
 {
-  int scope = -1, rank = -1;
+  int scope = -1;
+  guint seen = 0;
   gboolean version = FALSE, origin = FALSE, name = FALSE, time = FALSE;
   for (guint i = 0; s->lines[i]; i++)
     {
@@ -220,7 +225,7 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
         line[--n] = 0;
       if (!n && !s->lines[i + 1])
         break;
-      if (n < 3 || n > 65536 || line[1] != '=' || memchr (line, '\r', n))
+      if (n < 2 || n > 65536 || line[1] != '=' || memchr (line, '\r', n))
         return FALSE;
       for (gsize j = 0; j < n; j++)
         if ((guchar)line[j] < 32 && line[j] != '\t')
@@ -244,25 +249,19 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
         return FALSE;
       if (type == 'm')
         {
-          if (!version || !origin || !name || !time)
-            return FALSE;
           scope++;
-          rank = -1;
+          seen = 0;
         }
-      const char *order = scope < 0 ? "vosiuepcbtrzka" : "micbka";
-      const char *position = strchr (order, type);
-      if (!position || type == ' ')
+      /* Scope follows the media boundary, never a field's position.
+       * Keep singleton checks even when intervening fields are reordered. */
+      const char *allowed = scope < 0 ? "vosiuepcbtrzka" : "micbka";
+      const char *position = strchr (allowed, type);
+      if (!position || (type == 'r' && !time))
         return FALSE;
-      int next = position - order;
-      if (scope < 0 && type == 'r' && (!time || rank < (strchr (order, 't') - order)))
+      guint bit = 1u << (position - allowed);
+      if ((seen & bit) && !strchr (scope < 0 ? "epbtra" : "cbam", type))
         return FALSE;
-      if (scope < 0 && type == 't' && rank == (strchr (order, 'r') - order))
-        rank = next;
-      if (next < rank)
-        return FALSE;
-      if (next == rank && !strchr (scope < 0 ? "epbtra" : "cbam", type))
-        return FALSE;
-      rank = next;
+      seen |= bit;
       if (type == 'v')
         version = TRUE;
       if (type == 'o')
@@ -276,7 +275,7 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
       Field f = { scope, type, line + 2 };
       g_array_append_val (s->fields, f);
     }
-  return version && origin && name && time;
+  return scope >= 0 || (version && origin && name && time);
 }
 static void
 caps_free (gpointer caps)
@@ -656,6 +655,9 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
   g_free (suffix);
   g_free (protocol);
   valid = valid && matches_track (s, media, base, uri);
+  for (guint i = 0; i < gst_sdp_media_formats_len (m); i++)
+    if (!decimal (gst_sdp_media_get_format (m, i), 127))
+      return -2;
   GstCaps *caps = payload_caps (s, media, settings->payload_type);
   if (!valid || !caps || !gst_caps_is_fixed (caps))
     return -2;

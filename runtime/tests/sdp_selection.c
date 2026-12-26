@@ -101,6 +101,24 @@ main (int argc, char **argv)
   send_after_selection ("a=fmtp:96 packetization-mode=0\r\n", GST_FLOW_CUSTOM_ERROR_2);
   send_after_selection ("a=fmtp:96 packetization-mode=1\r\n", GST_FLOW_OK);
   GstRuntimeRtpSettings s = { .ssrc = 1, .payload_type = 0, .clock_rate = 8000 };
+  const char *prefixes[] = {
+    "v=0\r\no=- 14665860 31787219 1 IN IP4 192.168.4.226\r\na=recvonly\r\nt=0 0\r\ns=camera\r\n",
+    "v=0\r\no=\r\ns=camera\r\n", "o=- 1 1 IN IP4\r\n", ""
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (prefixes); i++)
+    {
+      gchar *body = g_strconcat (prefixes[i], "m=audio 0 RTP/AVP 0\r\na=control:track\r\nb=AS:64\r\n"
+                                 "m=application 0 RTP/AVP TP-LINK\r\n", NULL);
+      GstRuntimeSdp *parsed = NULL;
+      g_assert_cmpint (gst_runtime_sdp_new ((guint8 *)body, strlen (body), &parsed), ==, 0);
+      GstCaps *caps = NULL;
+      g_assert_cmpint (gst_runtime_sdp_select (parsed, 0, "rtsp://localhost/media/",
+                                               "rtsp://localhost/media/track", "AVP", "tcp",
+                                               FALSE, &s, &caps), ==, 0);
+      gst_runtime_sdp_selection_free (caps);
+      gst_runtime_sdp_free (parsed);
+      g_free (body);
+    }
   const char *pcmu = "m=audio 0 RTP/AVP 0\r\na=control:track\r\n";
   CHECK (pcmu, &s, "AVP", TRUE);
   GstRuntimeSdp *description = NULL;
