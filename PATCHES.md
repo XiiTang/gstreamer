@@ -1188,3 +1188,16 @@ Raw packets, incoming timestamps, scheduling and wire RTP offsets are unchanged.
 This is a runtime integration defect. Retire the hook when the session
 accepts an external frame timeline. runtime/tests/frame_timeline.c compares
 actual reports at equal PTS and at unequal PTS with staggered admission.
+
+## Release only the head gap under reorder pressure
+
+Our smaller packet and byte guards expose upstream's full-queue wait
+during ordinary video. Forcing all timers can skip later gaps, or keep
+rescheduling RTX while the output task sleeps. On either side of the queue
+insert the normal lost item for just the blocking range and retire its
+repair timers. Wake output at capacity and input on a pop. Preserve startup
+release, downstream failures, normal expiry, flushing and stop. Pass direct
+RTP and RTSP the sequence range, latency, queue use and request count.
+The 32-entry native notice queue reports overwritten notices with the next
+one. runtime/tests/rtp_faststart.c drives a held consumer with and without
+RTX and checks the lost event, pressure facts, discontinuity and stop.

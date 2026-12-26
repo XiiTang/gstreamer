@@ -237,6 +237,13 @@ loss_while_full (const GstRuntimeRtpSettings *settings)
     g_usleep (1000);
   }
   g_assert_cmpuint (reported_loss (state.jitter), ==, 1);
+  RtpPressure pressure;
+  g_assert_true (gst_runtime_rtp_session_pressure (session, &pressure));
+  g_assert_cmpuint (pressure.first, ==, 2);
+  g_assert_cmpuint (pressure.missing, ==, 1);
+  g_assert_cmpuint (pressure.queued, ==, queued);
+  g_assert_cmpuint (pressure.bytes, ==, queued * 13);
+  g_assert_false (gst_runtime_rtp_session_pressure (session, &pressure));
   g_mutex_lock (&state.lock);
   g_assert_cmpuint (state.completed, ==, queued + 1);
   g_assert_false (state.lost_event);
@@ -304,6 +311,12 @@ main (void)
   g_cond_clear (&state.changed);
   g_mutex_clear (&state.lock);
   g_print ("PASS: exact A before any C after forced serialized startup\n");
+  loss_while_full (&settings);
+  GstRuntimeRtxSettings rtx = { .payload_type = 97, .ssrc = 70, .peer_ssrc = 8,
+    .peer_rtx_ssrc = 80, .cache_packets = 32, .cache_time_ms = 1000 };
+  settings.rtx = &rtx;
+  settings.avpf = TRUE;
+  settings.feedback = 1;
   loss_while_full (&settings);
   return 0;
 }

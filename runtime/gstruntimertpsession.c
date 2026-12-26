@@ -14,6 +14,7 @@ struct _GstRuntimeRtpSession
   GstElement *pipeline, *rtp, *source[3], *sink[3];
   GstRuntimeDiagnosticSink diagnostic_sink;
   GstRuntimeNotify wake;
+  RtpPressureQueue pressure;
   GQuark first_error_domain;
   gint first_error_code;
   gsize pending_errors;
@@ -289,6 +290,9 @@ new_session (const GstRuntimeRtpSettings *settings,
       if (!s->jitter)
         goto failed;
       gst_bin_add (GST_BIN (s->pipeline), s->jitter);
+      s->pressure.notify = wake.notify;
+      s->pressure.data = wake.data;
+      g_object_set_data (G_OBJECT (s->jitter), "runtime-pressure", &s->pressure);
       g_object_set (s->jitter, "latency", settings->latency_ms, "do-lost", TRUE,
                     "do-retransmission", s->settings.rtx != NULL,
                     "faststart-min-packets", faststart ? 1u : 0u, NULL);
@@ -701,6 +705,21 @@ visit_statistic (const gchar *name, const GValue *value, GstRuntimeStatisticVisi
     return GST_FLOW_ERROR;
   return emit_statistic (&statistic, visitor, user_data);
 }
+gboolean
+gst_runtime_rtp_session_pressure (GstRuntimeRtpSession *s, RtpPressure *out)
+{
+  RtpPressureQueue *q = &s->pressure;
+  g_mutex_lock (&q->lock);
+  gboolean available = q->count > 0;
+  if (available)
+    {
+      *out = q->pending[q->head];
+      q->head = (q->head + 1) % G_N_ELEMENTS (q->pending);
+      q->count--;
+    }
+  g_mutex_unlock (&q->lock);
+  return available;
+}
 int
 gst_runtime_rtp_session_statistics (GstRuntimeRtpSession *s, GstRuntimeStatisticVisitor visitor,
                                     gpointer user_data)
@@ -885,6 +904,7 @@ gst_runtime_rtp_session_free (GstRuntimeRtpSession *s)
   gst_clear_object (&s->pipeline);
   for (int i = 0; i < 3; i++)
     g_mutex_clear (&s->writers[i]);
+  g_mutex_clear (&s->pressure.lock);
   g_mutex_clear (&s->stop_mutex);
   g_cond_clear (&s->stop_done);
   g_free (s);

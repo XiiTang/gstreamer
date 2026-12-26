@@ -2,8 +2,10 @@
 #define GST_RUNTIME_RTP_SESSION_H
 #include "gstruntimepayloadapi.h"
 #include "gstruntimenotify.h"
+#include "../subprojects/gst-plugins-good/gst/rtpmanager/rtppressure.h"
 G_BEGIN_DECLS
 typedef struct _GstRuntimeRtpSession GstRuntimeRtpSession;
+GST_API gboolean gst_runtime_rtp_session_pressure (GstRuntimeRtpSession *session, RtpPressure *out);
 typedef struct
 {
   guint32 payload_type, ssrc, peer_ssrc, peer_rtx_ssrc;

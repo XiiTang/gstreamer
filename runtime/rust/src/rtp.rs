@@ -265,6 +265,7 @@ unsafe extern "C" {
         anchored: i32,
         origin: *mut u64,
     ) -> i32;
+    fn gst_runtime_rtp_session_pressure(session: *mut c_void, out: *mut Pressure) -> i32;
     fn gst_runtime_rtp_session_pull(
         session: *mut c_void,
         port: i32,
@@ -401,7 +402,24 @@ pub(crate) fn with_settings<T>(
 #[derive(Default)]
 pub struct FrameTimeline(std::sync::Mutex<Option<u64>>);
 
+#[derive(Default, Debug)]
+#[repr(C)]
+pub struct Pressure {
+    pub ssrc: u32,
+    pub first: u32,
+    pub missing: u32,
+    pub latency_ms: u32,
+    pub queued: u32,
+    pub bytes: u32,
+    pub retries: u32,
+    pub omitted: u32,
+}
 impl Session {
+    pub fn pressure(&mut self) -> Option<Pressure> {
+        let mut fact = Pressure::default();
+        (unsafe { gst_runtime_rtp_session_pressure(self.inner.raw.as_ptr(), &mut fact) } != 0)
+            .then_some(fact)
+    }
     #[cfg(feature = "test-support")]
     pub fn is_avpf(&self) -> bool {
         unsafe { gst_runtime_rtp_session_is_avpf(self.inner.raw.as_ptr()) != 0 }

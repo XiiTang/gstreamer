@@ -111,6 +111,7 @@
 
 #include "gstrtpjitterbuffer.h"
 #include "rtpjitterbuffer.h"
+#include "rtppressure.h"
 #include "rtpstats.h"
 #include "rtptimerqueue.h"
 #include "gstrtputils.h"
@@ -3248,6 +3249,54 @@ _get_inband_ntp_time (GstRtpJitterBuffer * jitterbuffer, GstRTPBuffer * rtp)
   return ntpnstime;
 }
 
+/* Called under jbuf_lock by either side. Resolve only the gap at
+ * the output head. A queued LOST item makes the decision idempotent
+ * while the output task is busy downstream. */
+static gboolean
+release_head_gap (GstRtpJitterBuffer * jitterbuffer)
+{
+  GstRtpJitterBufferPrivate *priv = jitterbuffer->priv;
+  RTPJitterBufferItem *item = rtp_jitter_buffer_peek (priv->jbuf);
+  guint first = priv->next_seqnum;
+  if (!item || item->seqnum == -1 || first == -1)
+    return FALSE;
+  gint gap = gst_rtp_buffer_compare_seqnum (first, item->seqnum);
+  if (gap <= 0)
+    return FALSE;
+
+  RtpPressure fact = { priv->last_ssrc, first, gap, priv->latency_ms,
+    rtp_jitter_buffer_num_packets (priv->jbuf), priv->jbuf->packet_bytes, 0, 0 };
+  GstClockTime pts = GST_CLOCK_TIME_NONE;
+  for (gint i = 0; i < gap; i++) {
+    RtpTimer *timer = rtp_timer_queue_find (priv->timers, (guint16) (first + i));
+    if (timer && (timer->type == RTP_TIMER_EXPECTED || timer->type == RTP_TIMER_LOST)) {
+      if (!i)
+        pts = timer->type == RTP_TIMER_EXPECTED ? timer->rtx_base : get_pts_timeout (timer);
+      fact.retries += timer->num_rtx_retry;
+      rtp_timer_queue_unschedule (priv->timers, timer);
+      rtp_timer_free (timer);
+    }
+  }
+  insert_lost_event (jitterbuffer, first, gap, apply_offset (jitterbuffer, pts),
+      priv->packet_spacing ? gap * priv->packet_spacing : GST_CLOCK_TIME_NONE, fact.retries);
+  RtpPressureQueue *queue = g_object_get_data (G_OBJECT (jitterbuffer), "runtime-pressure");
+  if (queue) {
+    g_mutex_lock (&queue->lock);
+    guint n = G_N_ELEMENTS (queue->pending);
+    if (queue->count == n) {
+      queue->head = (queue->head + 1) % n;
+      queue->count--;
+      RtpPressure *next = &queue->pending[queue->head];
+      guint skipped = queue->pending[(queue->head + n - 1) % n].omitted;
+      next->omitted = skipped == G_MAXUINT ? skipped : skipped + 1;
+    }
+    queue->pending[(queue->head + queue->count++) % n] = fact;
+    g_mutex_unlock (&queue->lock);
+    queue->notify (queue->data);
+  }
+  return TRUE;
+}
+
 static GstFlowReturn
 gst_rtp_jitter_buffer_chain (GstPad * pad, GstObject * parent,
     GstBuffer * buffer)
@@ -3580,14 +3629,20 @@ gst_rtp_jitter_buffer_chain (GstPad * pad, GstObject * parent,
    * sequence number, let's allow at least 10k packets in any case. */
   while (rtp_jitter_buffer_is_full (priv->jbuf) &&
       priv->srcresult == GST_FLOW_OK) {
-    RtpTimer *earliest_timer = rtp_timer_queue_peek_earliest (priv->timers);
-    while (earliest_timer) {
-      earliest_timer->timeout = -1;
-      if (earliest_timer->type == RTP_TIMER_DEADLINE)
-        break;
-      earliest_timer = rtp_timer_get_next (earliest_timer);
+    if (priv->next_seqnum == -1) {
+      /* Only advance startup. Do not expire unrelated repair timers. */
+      for (RtpTimer *t = rtp_timer_queue_peek_earliest (priv->timers); t;
+          t = rtp_timer_get_next (t)) {
+        if (t->type == RTP_TIMER_DEADLINE) {
+          t->timeout = -1;
+          rtp_timer_queue_reschedule (priv->timers, t);
+          break;
+        }
+      }
+    } else {
+      release_head_gap (jitterbuffer);
     }
-
+    JBUF_SIGNAL_EVENT (priv);
     update_current_timer (jitterbuffer);
     JBUF_WAIT_QUEUE (priv);
     if (priv->srcresult != GST_FLOW_OK)
@@ -3733,7 +3788,7 @@ gst_rtp_jitter_buffer_chain (GstPad * pad, GstObject * parent,
   do_handle_sync (jitterbuffer, now_monotonic);
   do_handle_sync_rtp_info (jitterbuffer, now_monotonic);
 
-  if (G_UNLIKELY (head)) {
+  if (G_UNLIKELY (head || rtp_jitter_buffer_is_full (priv->jbuf))) {
     /* signal addition of new buffer when the _loop is waiting. */
     if (G_LIKELY (priv->active))
       JBUF_SIGNAL_EVENT (priv);
@@ -3965,6 +4020,7 @@ pop_and_push_next (GstRtpJitterBuffer * jitterbuffer, guint seqnum)
 
   /* when we get here we are ready to pop and push the buffer */
   item = rtp_jitter_buffer_pop (priv->jbuf, &percent);
+  JBUF_SIGNAL_QUEUE (priv);
   type = item->type;
 
   switch (type) {
@@ -4180,8 +4236,11 @@ handle_next_buffer (GstRtpJitterBuffer * jitterbuffer)
           next_seqnum, seqnum, gap);
       /* if we have reached EOS, just keep processing */
       /* Also do the same if we block input because the JB is full */
-      if (priv->eos || rtp_jitter_buffer_is_full (priv->jbuf)) {
+      if (priv->eos) {
         result = pop_and_push_next (jitterbuffer, seqnum);
+      } else if (rtp_jitter_buffer_is_full (priv->jbuf)) {
+        release_head_gap (jitterbuffer);
+        update_current_timer (jitterbuffer);
         result = GST_FLOW_OK;
       } else {
         result = GST_FLOW_WAIT;
