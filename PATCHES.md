@@ -1087,3 +1087,16 @@ template open and check the direction in the private SDP selector.
 `runtime/tests/sdp_selection.c` covers absent and explicit mode 0, mode 1
 for both directions and refusal of interleaved mode 2. Recording still
 requires mode 1 because the payloader can fragment frames.
+
+## SETUP reply Transport extensions
+
+Stock transport parsing ignores empty fields and warns on unknown
+parameters. The private version check rejected both and retired the
+control connection in take_final. Keep offer checks strict. On replies
+allow empty separators and simple unquoted extensions, while retaining
+version checks, recognized parameter validation and matching against
+the offered alternatives. Quoted extensions could hide separators from
+the simple split and still fail. Boundless RTSP relies on the selected
+transport to bind and authorize media. The explicit_state exchanges in
+runtime/tests/rtsp_transport.c exercise both versions and continue
+through the next SETUP. versioned_transport covers invalid offers.

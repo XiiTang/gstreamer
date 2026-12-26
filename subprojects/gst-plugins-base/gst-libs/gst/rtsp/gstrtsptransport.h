@@ -199,6 +199,10 @@ GST_RTSP_API
 GstRTSPResult      gst_rtsp_transport_parse_version (const gchar *str, GstRTSPVersion version,
                                                     GstRTSPTransport *transport);
 
+G_GNUC_INTERNAL
+GstRTSPResult      gst_rtsp_transport_parse_reply (const gchar *str, GstRTSPVersion version,
+                                                  GstRTSPTransport *transport);
+
 GST_RTSP_API
 gchar*             gst_rtsp_transport_as_text      (GstRTSPTransport *transport) G_GNUC_WARN_UNUSED_RESULT;
 

@@ -664,8 +664,14 @@ gst_rtsp_transport_parse (const gchar * str, GstRTSPTransport * transport)
       g_strfreev (values);
       transport->ssrc = g_array_index (transport->ssrcs, guint32, 0);
     } else {
+      /* A quoted extension containing a semicolon cannot be safely
+       * interpreted as separate parameters by this parser. */
+      const gchar *key = split[i];
+      gsize length = strcspn (key, "=");
+      if ((*key && !length) || strcspn (key, " \t") < length ||
+          strchr (key, '"') || strchr (key, ','))
+        goto invalid_transport;
       transport->runtime_unknown_parameter = TRUE;
-
     }
     i++;
   }
@@ -693,9 +699,9 @@ gst_rtsp_transport_has_mode (const GstRTSPTransport *transport)
   return (transport->runtime_parameters & RTSP_TRANSPORT_MODE) != 0;
 }
 
-GstRTSPResult
-gst_rtsp_transport_parse_version (const gchar *text, GstRTSPVersion version,
-    GstRTSPTransport *transport)
+static GstRTSPResult
+parse_version (const gchar *text, GstRTSPVersion version,
+    GstRTSPTransport *transport, gboolean reply)
 {
   /* EQUAL and list SLASH include separating whitespace in RTSP 2.0.
    * The transport identifier and quoted values are not list separators. */
@@ -720,7 +726,7 @@ gst_rtsp_transport_parse_version (const gchar *text, GstRTSPVersion version,
   GstRTSPResult result = gst_rtsp_transport_parse (normalized ? normalized : text, transport);
   g_free (normalized);
   if (result != GST_RTSP_OK) return result;
-  if (transport->runtime_unknown_parameter || transport->trans != GST_RTSP_TRANS_RTP)
+  if ((!reply && transport->runtime_unknown_parameter) || transport->trans != GST_RTSP_TRANS_RTP)
     return GST_RTSP_ENOTIMPL;
   if (version == GST_RTSP_VERSION_1_0) {
     if (transport->dest_addr_count || transport->src_addr_count || transport->rtcp_mux ||
@@ -737,6 +743,20 @@ gst_rtsp_transport_parse_version (const gchar *text, GstRTSPVersion version,
   if (transport->interleaved.min != -1 && transport->lower_transport != GST_RTSP_LOWER_TRANS_TCP)
     return GST_RTSP_EPARSE;
   return GST_RTSP_OK;
+}
+
+GstRTSPResult
+gst_rtsp_transport_parse_version (const gchar *text, GstRTSPVersion version,
+    GstRTSPTransport *transport)
+{
+  return parse_version (text, version, transport, FALSE);
+}
+
+GstRTSPResult
+gst_rtsp_transport_parse_reply (const gchar *text, GstRTSPVersion version,
+    GstRTSPTransport *transport)
+{
+  return parse_version (text, version, transport, TRUE);
 }
 
 /**

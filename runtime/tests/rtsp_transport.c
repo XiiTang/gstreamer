@@ -417,7 +417,7 @@ explicit_state (GstRTSPVersion version)
   const char *
       session = "retained-session",
      *setup
-     = "Session: retained-session;timeout=30\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n";
+     = "Session: retained-session;timeout=30\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1;;x-vendor=1;\r\n";
   guint seq = 1;
   operation (client, pair[1], version, GST_RTSP_OPTIONS, root, NULL, seq++, 200, NULL);
   operation (client, pair[1], version, GST_RTSP_DESCRIBE, root, NULL, seq++, 302,

@@ -703,7 +703,7 @@ take_final (GstRTSPRuntimeClient *client, GstRTSPMessage *message)
                     == GST_RTSP_OK
                 && gst_rtsp_message_get_header (message, GST_RTSP_HDR_TRANSPORT, NULL, 1)
                        != GST_RTSP_OK
-                && gst_rtsp_transport_parse_version (transport_value, client->version, transport)
+                && gst_rtsp_transport_parse_reply (transport_value, client->version, transport)
                        == GST_RTSP_OK;
           if (!valid || !offered (client->offers, transport)
               || !assign_channels (client, id, &transport->interleaved))
