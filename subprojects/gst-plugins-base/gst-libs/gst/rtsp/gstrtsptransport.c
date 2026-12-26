@@ -710,14 +710,25 @@ parse_version (const gchar *text, GstRTSPVersion version,
   /* EQUAL and list SLASH include separating whitespace in RTSP 2.0.
    * The transport identifier and quoted values are not list separators. */
   gchar *normalized = NULL;
-  if (version == GST_RTSP_VERSION_2_0 && text) {
-    gboolean parameter = FALSE, quoted = FALSE;
+  if (text && (version == GST_RTSP_VERSION_2_0 ||
+          (reply && version == GST_RTSP_VERSION_1_0))) {
+    const gchar *parameter = NULL;
+    gboolean quoted = FALSE;
     normalized = g_strdup (text);
     gchar *out = normalized;
     for (const gchar *p = text; *p; p++) {
       if (*p == '"') quoted = !quoted;
-      if (!quoted && *p == ';') parameter = TRUE;
-      if (parameter && !quoted && (*p == '=' || *p == '/')) {
+      if (!quoted && *p == ';')
+        parameter = p + 1 + strspn (p + 1, " \t");
+      /* Some 1.0 servers right-align a hexadecimal SSRC. Only strip
+       * padding in replies, leaving the complete value to the parser. */
+      if (version == GST_RTSP_VERSION_1_0 && parameter && !quoted &&
+          *p == '=' && p - parameter == 4 &&
+          !g_ascii_strncasecmp (parameter, "ssrc", 4)) {
+        *out++ = *p;
+        p += strspn (p + 1, " \t");
+      } else if (version == GST_RTSP_VERSION_2_0 && parameter && !quoted &&
+          (*p == '=' || *p == '/')) {
         while (out > normalized && (out[-1] == ' ' || out[-1] == '\t')) out--;
         *out++ = *p;
         p += strspn (p + 1, " \t");

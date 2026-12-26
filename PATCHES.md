@@ -1148,3 +1148,13 @@ Reassess when a released payloader exposes synchronous header validation.
 The private libSRTP lock carries the duplex direction check. Its runtime_state
 test covers restored RTP and SRTCP. The bridge passes cant_check through to
 Boundless Session::prepare_inbound unchanged. Stock libSRTP has no runtime owner.
+
+## Padded SSRC in RTSP 1.0 SETUP replies
+
+The private version adapter removes leading SP and HTAB on a reply's
+SSRC before calling the stock parser. A camera can right-align its
+hexadecimal number. Boundless uses the parsed source for track identity.
+Upstream 1.28.10 still rejects the padding. Keep its numeric check and
+the existing offer, list and version 2 width rules. rtsp_transport tests
+both versions and malformed values. No change to session expiry, socket
+lifetime or retry. Reassess when the upstream parser accepts this spelling.

@@ -417,7 +417,7 @@ explicit_state (GstRTSPVersion version)
   const char *
       session = "retained-session",
      *setup
-     = "Session: retained-session;timeout=30\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1;;x-vendor=1;\r\n";
+     = "Session: retained-session;timeout=30\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1;;x-vendor=1;ssrc=    00000016;\r\n";
   guint seq = 1;
   operation (client, pair[1], version, GST_RTSP_OPTIONS, root, NULL, seq++, 200, NULL);
   operation (client, pair[1], version, GST_RTSP_DESCRIBE, root, NULL, seq++, 302,
@@ -734,7 +734,8 @@ main (int argc, char **argv)
       invalid_setup_reply (GST_RTSP_VERSION_1_0, invalid[i], "");
       invalid_setup_reply (GST_RTSP_VERSION_2_0, invalid[i], "");
     }
-  const gchar *bad_transport[] = { ";ssrc", ";ssrc=00000016;SSRC", ";x-vendor=1;mode",
+  invalid_setup_reply (GST_RTSP_VERSION_2_0, "timeout=60", ";ssrc=   4317f");
+  const gchar *bad_transport[] = { ";ssrc=  4 317f", ";ssrc=  xyz", ";ssrc", ";ssrc=00000016;SSRC", ";x-vendor=1;mode",
                                    ";rtcp-mux=1", ";client_port", ";append=1", ";unicast=1" };
   for (guint i = 0; i < G_N_ELEMENTS (bad_transport); i++)
     {
