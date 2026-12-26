@@ -127,7 +127,7 @@ pub(super) struct State {
     schedules: BTreeMap<String, Scheduled>,
     pending: Option<Pending>,
     selected: Option<KeepaliveDue>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     clock: Option<Arc<std::sync::Mutex<Instant>>>,
     event: Option<KeepaliveEvent>,
 }
@@ -153,6 +153,13 @@ impl From<Error> for KeepaliveConfigurationError {
 }
 
 impl Rtsp {
+    /// Install the fixture clock before configuring the first schedule.
+    #[cfg(feature = "test-support")]
+    pub fn set_keepalive_clock_for_tests(&mut self, clock: Arc<std::sync::Mutex<Instant>>) {
+        assert!(self.keepalives.schedules.is_empty());
+        self.keepalives.clock = Some(clock);
+    }
+
     pub fn configure_keepalive(
         &mut self,
         session: &str,
@@ -321,7 +328,7 @@ impl State {
     }
 
     fn now(&self) -> Instant {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(clock) = &self.clock {
             return *clock.lock().unwrap();
         }

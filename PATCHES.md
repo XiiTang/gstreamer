@@ -1248,3 +1248,11 @@ Boundless drains accepted media before reporting the output end. The
 private rtp_session test ends input before its first read and checks all
 three packets in order, with no premature end. A packet that has already
 reached the sink is valid even if the test thread was delayed.
+
+## Let the Server fixture advance its RTSP maintenance clock
+
+The private maintenance deadline starts before the first write step.
+The Server keepalive timeout test must observe the peer reading the probe
+before it expires that deadline. Share the existing native test clock
+under test-support for keepalive_timeout_retains_track_state. Default
+builds still use Instant and keep the original scheduling and expiry rules.
