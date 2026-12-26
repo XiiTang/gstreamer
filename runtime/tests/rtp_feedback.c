@@ -1,5 +1,6 @@
 #include "test_notify.h"
 #include "test_sink.h"
+#include "test_pressure.h"
 /* Exercise native loss detection, NACK/RTX repair and explicit PLI/FIR. */
 #include "gstruntimertpsession.h"
 #include <gst/rtp/gstrtcpbuffer.h>
@@ -63,16 +64,6 @@ rtx_sent_statistic (const GstRuntimeStatistic *statistic, gpointer data)
   if (statistic->kind == GST_RUNTIME_STATISTIC_UINT && !g_strcmp0 (statistic->name, "rtx-sent"))
     *(guint64 *)data = statistic->unsigned_integer;
   return 0;
-}
-static gpointer
-feedback_pressure (gpointer owner)
-{
-  const guint8 nack[]
-      = { 128, 201, 0, 1, 0, 0, 0, 8, 129, 205, 0, 3, 0, 0, 0, 8, 0, 0, 0, 7, 0, 2, 0, 0 };
-  while (gst_runtime_rtp_session_write (owner, 2, nack, sizeof (nack)) == 0)
-    {
-    }
-  return NULL;
 }
 int
 main (int argc, char **argv)
@@ -183,12 +174,9 @@ main (int argc, char **argv)
   guint64 rtx_sent = 0;
   g_assert_cmpint (gst_runtime_rtp_session_statistics (a, rtx_sent_statistic, &rtx_sent), ==, 0);
   g_assert_cmpuint (rtx_sent, >=, repaired);
-  GThread *pressure = g_thread_new ("feedback-pressure", feedback_pressure, a);
-  g_usleep (50000);
-  gint64 stopped = g_get_monotonic_time ();
-  gst_runtime_rtp_session_stop (a);
-  g_thread_join (pressure);
-  g_assert_cmpint (g_get_monotonic_time () - stopped, <, G_USEC_PER_SEC);
+  const guint8 nack[]
+      = { 128, 201, 0, 1, 0, 0, 0, 8, 129, 205, 0, 3, 0, 0, 0, 8, 0, 0, 0, 7, 0, 2, 0, 0 };
+  stop_under_pressure (a, 2, nack, sizeof (nack));
   gst_runtime_rtp_session_free (a);
   test_sink_assert_none (&as);
   gst_runtime_rtp_session_free (b);

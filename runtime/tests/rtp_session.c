@@ -1,5 +1,6 @@
 #include "test_notify.h"
 #include "test_sink.h"
+#include "test_pressure.h"
 #include "gstruntimertpsession.h"
 #include <gst/rtp/gstrtcpbuffer.h>
 #include <gst/rtp/gstrtpdefs.h>
@@ -65,15 +66,6 @@ check_statistic (const GstRuntimeStatistic *statistic, gpointer data)
   else if (statistic->kind != GST_RUNTIME_STATISTIC_STRUCTURE)
     g_assert_nonnull (statistic->name);
   return 0;
-}
-static gpointer
-blocked_writer (gpointer data)
-{
-  GstRuntimeRtpSession *s = data;
-  for (int i = 0; i < 10000; i++)
-    if (gst_runtime_rtp_session_write (s, 0, rtp, sizeof (rtp)) != 0)
-      return NULL;
-  g_assert_not_reached ();
 }
 /* Reporters whose RR the session's internal source holds. */
 typedef struct
@@ -239,14 +231,9 @@ main (int argc, char **argv)
   a = gst_runtime_rtp_session_new (&settings, &a_sink, test_notify ());
   g_assert_nonnull (a);
   g_assert_false (gst_runtime_rtp_session_report (a, GST_SECOND));
-  GThread *thread = g_thread_new ("blocked-rtp-writer", blocked_writer, a);
-  g_usleep (30000);
-  gint64 start = g_get_monotonic_time ();
-  gst_runtime_rtp_session_stop (a);
-  g_thread_join (thread);
+  stop_under_pressure (a, 0, rtp, sizeof (rtp));
   gst_runtime_rtp_session_free (a);
   test_sink_assert_none (&as);
-  g_assert_cmpint (g_get_monotonic_time () - start, <, 200000);
   /* Ending the inbound input drains what the session already accepted: the
    * jitterbuffer still holds the packets for its latency, they come out in
    * order, and only then does the output report its end. */

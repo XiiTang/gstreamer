@@ -1233,3 +1233,11 @@ payloader could fail caps negotiation after admission. Close sometimes
 won that race. Use the parameter sets from the Server recording regression
 and require the final marked IDR fragment before freeing the mode-1 session.
 The mode-0 refusals and all diagnostic checks remain in sdp_selection.
+
+## Prove write pressure before stopping a session
+
+The private rtp_session and rtp_feedback fixtures used delays as evidence
+of a blocked writer. Wait for the real full input result on RTP or RTCP
+and join the producer after stop. It must observe flushing. The Server's
+direct and RTSP workers depend on this stop path under unread output.
+These tests do not assert a machine-specific shutdown speed.
