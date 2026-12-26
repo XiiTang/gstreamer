@@ -2710,6 +2710,12 @@ parse_line (guint8 * buffer, GstRTSPMessage * msg, gboolean runtime_io)
   if (field == GST_RTSP_HDR_INVALID)
     field_name = line;
 
+  /* An empty Supported feature list is distinct from no field. Keep
+   * list splitting unchanged for nonempty fields, including trailing commas. */
+  if (runtime_io && field == GST_RTSP_HDR_SUPPORTED &&
+      value[strspn (value, " \t")] == '\0')
+    return gst_rtsp_message_add_header (msg, field, "");
+
   /* split up the value in multiple key:value pairs if it contains comma(s) */
   while (*value != '\0') {
     gchar *next_value;

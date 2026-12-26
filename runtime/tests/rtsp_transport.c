@@ -707,6 +707,30 @@ invalid_setup_reply (GstRTSPVersion version, const gchar *value, const gchar *su
 }
 
 static void
+empty_supported (void)
+{
+  const char *heads[] = { "OPTIONS * RTSP/2.0", "RTSP/2.0 200 OK" };
+  for (guint i = 0; i < G_N_ELEMENTS (heads); i++)
+    {
+      int peer;
+      GstRTSPConnection *conn = connection (&peer, 1024);
+      gchar *wire = g_strdup_printf ("%s\r\nCSeq: 1\r\nSupported:\r\n\r\n", heads[i]);
+      g_assert_cmpint (write (peer, wire, strlen (wire)), ==, strlen (wire));
+      GstRTSPMessage message = { 0 };
+      g_assert_cmpint (gst_rtsp_connection_receive_usec (conn, &message, 1000000), ==,
+                       GST_RTSP_OK);
+      gchar *value = NULL;
+      g_assert_cmpint (gst_rtsp_message_get_header (&message, GST_RTSP_HDR_SUPPORTED,
+                       &value, 0), ==, GST_RTSP_OK);
+      g_assert_cmpstr (value, ==, "");
+      gst_rtsp_message_unset (&message);
+      gst_rtsp_connection_free (conn);
+      close (peer);
+      g_free (wire);
+    }
+}
+
+static void
 status_digits (void)
 {
   const char *invalid[] = { "2O0", "20", "099", "+20", "2000" };
@@ -732,6 +756,7 @@ main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
   status_digits ();
+  empty_supported ();
   roundtrip (GST_RTSP_VERSION_1_0, "1.0");
   roundtrip (GST_RTSP_VERSION_2_0, "2.0");
   versioned_transport ();

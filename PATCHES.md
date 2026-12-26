@@ -1209,3 +1209,10 @@ worker can then wait through an invalid reply as though it were provisional.
 Use the existing parse error and capture path. Keep timeout and close handling.
 runtime/tests/rtsp_transport.c sends malformed statuses ahead of a valid reply
 on the same CSeq. Retire when upstream enforces the status grammar.
+
+## Keep an empty Supported list in runtime RTSP heads
+
+Upstream omits an empty list. Preserve presence for Boundless server request
+events and replies. Other headers and nonempty feature parsing are unchanged.
+runtime/tests/rtsp_transport.c checks both directions. Retire when upstream
+distinguishes this field from absence.
