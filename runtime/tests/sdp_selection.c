@@ -121,6 +121,19 @@ main (int argc, char **argv)
     }
   const char *pcmu = "m=audio 0 RTP/AVP 0\r\na=control:track\r\n";
   CHECK (pcmu, &s, "AVP", TRUE);
+  const char *duplicate = HEADER "a=recvonly\r\ns=second\r\nm=audio 0 RTP/AVP 0\r\n";
+  GstRuntimeSdp *invalid = NULL;
+  g_assert_cmpint (gst_runtime_sdp_new ((const guint8 *)duplicate, strlen (duplicate), &invalid),
+                   ==, -2);
+  g_assert_null (invalid);
+  s.payload_type = 96;
+  s.clock_rate = 90000;
+#define TRACK "a=rtpmap:96 VND.ONVIF.METADATA/90000\r\na=control:track\r\n"
+  CHECK ("m=application 0 RTP/AVP 96\r\n" TRACK, &s, "AVP", TRUE);
+  CHECK ("m=application 0 RTP/AVP 96 TP-LINK\r\n" TRACK, &s, "AVP", FALSE);
+#undef TRACK
+  s.payload_type = 0;
+  s.clock_rate = 8000;
   GstRuntimeSdp *description = NULL;
   const char *camera = HEADER "m=audio 0 RTP/AVP 0\r\na=control:trackID=5\r\n";
   g_assert_cmpint (gst_runtime_sdp_new ((const guint8 *)camera, strlen (camera), &description),
