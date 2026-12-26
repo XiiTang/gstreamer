@@ -1115,3 +1115,9 @@ checks RTP representability of the header, not the entropy-coded image.
 The payload test offers optimized JPEG and then standard JPEG to the
 same sender. Boundless's JPEG MTU test covers sampling and table errors.
 Reassess when a released payloader exposes synchronous header validation.
+
+## Inbound SRTP validation
+
+The private libSRTP lock carries the duplex direction check. Its runtime_state
+test covers restored RTP and SRTCP. The bridge passes cant_check through to
+Boundless Session::prepare_inbound unchanged. Stock libSRTP has no runtime owner.
