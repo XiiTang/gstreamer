@@ -1241,3 +1241,10 @@ of a blocked writer. Wait for the real full input result on RTP or RTCP
 and join the producer after stop. It must observe flushing. The Server's
 direct and RTSP workers depend on this stop path under unread output.
 These tests do not assert a machine-specific shutdown speed.
+
+## Test ordered RTP drain independently of playout time
+
+Boundless drains accepted media before reporting the output end. The
+private rtp_session test ends input before its first read and checks all
+three packets in order, with no premature end. A packet that has already
+reached the sink is valid even if the test thread was delayed.

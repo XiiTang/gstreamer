@@ -234,9 +234,8 @@ main (int argc, char **argv)
   stop_under_pressure (a, 0, rtp, sizeof (rtp));
   gst_runtime_rtp_session_free (a);
   test_sink_assert_none (&as);
-  /* Ending the inbound input drains what the session already accepted: the
-   * jitterbuffer still holds the packets for its latency, they come out in
-   * order, and only then does the output report its end. */
+  /* End input before reading. A packet can already be ready for
+   * playout. The output must drain in order before it reports EOS. */
   GstRuntimeRtpSettings ordered = { 8, 96, 90000, 0, 10 * GST_MSECOND, FALSE, 0 };
   ordered.reorder = TRUE;
   ordered.latency_ms = 500;
@@ -251,13 +250,11 @@ main (int argc, char **argv)
       original[3] = 10 + i;
       g_assert_cmpint (gst_runtime_rtp_session_write (o, 1, original, sizeof (original)), ==, 0);
     }
-  g_assert_cmpint (
-      gst_runtime_rtp_session_read (o, 1, buffer, sizeof (buffer), &length, 100 * GST_MSECOND), ==,
-      1);
   g_assert_false (gst_runtime_rtp_session_output_ended (o, 1));
   g_assert_cmpint (gst_runtime_rtp_session_end_input (o, 1), ==, 0);
   for (int i = 0; i < 3; i++)
     {
+      g_assert_false (gst_runtime_rtp_session_output_ended (o, 1));
       g_assert_cmpint (
           gst_runtime_rtp_session_read (o, 1, buffer, sizeof (buffer), &length, 5 * GST_SECOND), ==,
           0);
