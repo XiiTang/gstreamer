@@ -22,7 +22,7 @@ struct _GstRuntimeRtpSession
   GstElement *encoder, *decoder, *jitter, *rtx_send, *rtx_receive;
   GstRuntimeRtxSettings rtx;
   GstCaps *rtp_caps;
-  gboolean encoded;
+  gboolean encoded, jpeg;
   GstBus *bus;
   GstRuntimeRtpSettings settings;
   gint stopped;
@@ -208,6 +208,7 @@ new_session (const GstRuntimeRtpSettings *settings,
   if (s->encoded)
     {
       codec = *settings->payload;
+      s->jpeg = codec.format == GST_RUNTIME_PAYLOAD_JPEG;
       if (codec.ssrc != settings->ssrc || codec.payload_type != settings->payload_type
           || codec.clock_rate != settings->clock_rate)
         goto failed;
@@ -451,6 +452,12 @@ gst_runtime_rtp_session_try_write_frame (GstRuntimeRtpSession *s, const guint8 *
   else
     {
       GstBuffer *buffer = gst_buffer_new_memdup (data, length);
+      if (s->jpeg && !gst_runtime_jpeg_validate (buffer))
+        {
+          gst_buffer_unref (buffer);
+          g_mutex_unlock (&s->writers[0]);
+          return GST_FLOW_CUSTOM_ERROR_1;
+        }
       GST_BUFFER_PTS (buffer) = pts;
       GST_BUFFER_DURATION (buffer) = duration;
       result = gst_app_src_push_buffer (source, buffer);

@@ -546,10 +546,10 @@ gst_rtp_jpeg_pay_read_sof (GstRtpJPEGPay * pay, GstBufferMemoryMap * memory,
     width = 0;
   }
 
-  if (height == 0 || width == 0) {
+  if (pay && (height == 0 || width == 0)) {
     pay->height = 0;
     pay->width = 0;
-  } else {
+  } else if (pay) {
     pay->height = GST_ROUND_UP_8 (height) / 8;
     pay->width = GST_ROUND_UP_8 (width) / 8;
   }
@@ -576,12 +576,10 @@ gst_rtp_jpeg_pay_read_sof (GstRtpJPEGPay * pay, GstBufferMemoryMap * memory,
   }
 
   /* see that the components are supported */
-  if (info[0].samp == 0x21)
-    pay->type = 0;
-  else if (info[0].samp == 0x22)
-    pay->type = 1;
-  else
+  if (info[0].samp != 0x21 && info[0].samp != 0x22)
     goto invalid_comp;
+  if (pay)
+    pay->type = info[0].samp == 0x22;
 
   if (!(info[1].samp == 0x11))
     goto invalid_comp;
@@ -594,6 +592,8 @@ gst_rtp_jpeg_pay_read_sof (GstRtpJPEGPay * pay, GstBufferMemoryMap * memory,
   /* ERRORS */
 wrong_size:
   {
+    if (!pay)
+      return FALSE;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong size %u (needed %u).", (guint) memory->total_size, off + 17),
         (NULL));
@@ -601,30 +601,40 @@ wrong_size:
   }
 wrong_length:
   {
+    if (!pay)
+      return FALSE;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong SOF length %u.", sof_size), (NULL));
     return FALSE;
   }
 bad_precision:
   {
+    if (!pay)
+      return FALSE;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong precision, expecting 8."), (NULL));
     return FALSE;
   }
 invalid_dimension:
   {
+    if (!pay)
+      return FALSE;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong dimension, size %ux%u", width, height), (NULL));
     return FALSE;
   }
 bad_components:
   {
+    if (!pay)
+      return FALSE;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong number of components"), (NULL));
     return FALSE;
   }
 invalid_comp:
   {
+    if (!pay)
+      return FALSE;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT, ("Invalid component"), (NULL));
     return FALSE;
   }
@@ -794,8 +804,9 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
   gboolean discont;
   GstBufferMemoryMap memory;
 
-  pay = GST_RTP_JPEG_PAY (basepayload);
-  mtu = GST_RTP_BASE_PAYLOAD_MTU (pay);
+  /* A NULL payload runs the same parser at private frame admission,
+   * without touching streaming state or posting to the pipeline bus. */
+  pay = basepayload ? GST_RTP_JPEG_PAY (basepayload) : NULL;
 
   gst_buffer_memory_map (buffer, &memory);
 
@@ -870,12 +881,14 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
         break;
     }
   }
+  if (!pay && (!sos_found || memory.offset == memory.total_size))
+    goto refused;
   if (!dqt_found || !sof_found)
     goto unsupported_jpeg;
 
   /* by now we should either have negotiated the width/height or the SOF header
    * should have filled us in */
-  if (pay->width < 0 || pay->height < 0) {
+  if (pay && (pay->width < 0 || pay->height < 0)) {
     goto no_dimension;
   }
 
@@ -883,22 +896,25 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
 
   offset = 0;
 
-  if (dri_found)
-    pay->type += 64;
+  if (pay) {
+    mtu = GST_RTP_BASE_PAYLOAD_MTU (pay);
+    if (dri_found)
+      pay->type += 64;
 
-  /* prepare stuff for the jpeg header */
-  jpeg_header.type_spec = 0;
-  jpeg_header.type = pay->type;
-  jpeg_header.q = pay->quant;
-  jpeg_header.width = pay->width;
-  jpeg_header.height = pay->height;
+    /* prepare stuff for the jpeg header */
+    jpeg_header.type_spec = 0;
+    jpeg_header.type = pay->type;
+    jpeg_header.q = pay->quant;
+    jpeg_header.width = pay->width;
+    jpeg_header.height = pay->height;
+  }
   /* collect the quant headers sizes */
   quant_header.mbz = 0;
   quant_header.precision = 0;
   quant_header.length = 0;
   quant_data_size = 0;
 
-  if (pay->quant > 127) {
+  if (!pay || pay->quant > 127) {
     /* for the Y and U component, look up the quant table and its size. quant
      * tables for U and V should be the same */
     for (i = 0; i < 2; i++) {
@@ -918,6 +934,11 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
     }
     quant_header.length = g_htons (quant_data_size);
     quant_data_size += sizeof (quant_header);
+  }
+
+  if (!pay) {
+    gst_buffer_memory_unmap (&memory);
+    return GST_FLOW_OK;
   }
 
   GST_LOG_OBJECT (pay, "quant_data size %u", quant_data_size);
@@ -1042,9 +1063,15 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
 
   return ret;
 
+refused:
+  gst_buffer_memory_unmap (&memory);
+  return GST_FLOW_ERROR;
+
   /* ERRORS */
 invalid_huffman:
   {
+    if (!pay)
+      goto refused;
     GST_ELEMENT_ERROR (pay, STREAM, FORMAT,
         ("JPEG Huffman tables or scan cannot be represented by RTP JPEG"), (NULL));
     gst_buffer_memory_unmap (&memory);
@@ -1053,6 +1080,8 @@ invalid_huffman:
   }
 unsupported_jpeg:
   {
+    if (!pay)
+      goto refused;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT, ("Unsupported JPEG"), (NULL));
     gst_buffer_memory_unmap (&memory);
     gst_buffer_unref (buffer);
@@ -1067,6 +1096,8 @@ no_dimension:
   }
 invalid_format:
   {
+    if (!pay)
+      goto refused;
     /* error was posted */
     gst_buffer_memory_unmap (&memory);
     gst_buffer_unref (buffer);
@@ -1074,11 +1105,19 @@ invalid_format:
   }
 invalid_quant:
   {
+    if (!pay)
+      goto refused;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT, ("Invalid quant tables"), (NULL));
     gst_buffer_memory_unmap (&memory);
     gst_buffer_unref (buffer);
     return GST_FLOW_OK;
   }
+}
+
+gboolean
+gst_rtp_jpeg_pay_validate (GstBuffer * buffer)
+{
+  return gst_rtp_jpeg_pay_handle_buffer (NULL, buffer) == GST_FLOW_OK;
 }
 
 static void

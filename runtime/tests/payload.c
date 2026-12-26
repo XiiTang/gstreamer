@@ -278,13 +278,19 @@ jpeg_rejection (const gchar *directory)
   g_assert_nonnull (send);
   g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, (guint8 *)data, length, 0,
                                                           GST_CLOCK_TIME_NONE),
+                   ==, GST_FLOW_CUSTOM_ERROR_1);
+  g_free (path);
+  g_free (data);
+  path = g_build_filename (directory, "jpeg", NULL);
+  g_assert_true (g_file_get_contents (path, &data, &length, &error));
+  g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, (guint8 *)data, length, 0,
+                                                          GST_CLOCK_TIME_NONE),
                    ==, 0);
   GstRuntimePayloadFrame *frame = NULL;
-  g_assert_cmpint (gst_runtime_rtp_session_pull (send, 0, 5 * GST_SECOND, &frame), ==, GST_FLOW_CUSTOM_ERROR);
-  g_assert_null (frame);
+  g_assert_cmpint (gst_runtime_rtp_session_pull (send, 0, 5 * GST_SECOND, &frame), ==, 0);
+  gst_runtime_payload_frame_free (frame);
   gst_runtime_rtp_session_free (send);
-  g_assert_cmpuint (send_facts.count, >=, 1);
-  g_free (send_facts.first_domain);
+  test_sink_assert_none (&send_facts);
   g_free (path);
   g_free (data);
   g_print ("PASS shared RTP session rejects optimized JPEG before emitting a corrupt packet\n");

@@ -2,6 +2,7 @@
 #define GST_RUNTIME_PAYLOAD_API_H
 #include "gstruntimepayload.h"
 G_BEGIN_DECLS
+GST_API gboolean gst_runtime_jpeg_validate (GstBuffer *buffer);
 typedef struct
 {
   int format, sending;

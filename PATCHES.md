@@ -1100,3 +1100,18 @@ the simple split and still fail. Boundless RTSP relies on the selected
 transport to bind and authorize media. The explicit_state exchanges in
 runtime/tests/rtsp_transport.c exercise both versions and continue
 through the next SETUP. versioned_transport covers invalid offers.
+
+## JPEG admission for Boundless frame sends
+
+Stock rtpjpegpay skips Huffman definitions and posts warnings for
+unsupported sampling or missing quantization tables. Our stricter DHT
+and scan check posts a stream error to avoid corrupt output. None of
+these asynchronous outcomes gives Session::try_write_frame the refusal
+it needs before queuing a command. The private admission runs the same
+header reader on the owned buffer without changing payloader state,
+publishing diagnostics or packetizing. A refusal returns a dedicated
+flow code. Normal streaming keeps its warning and error paths. This
+checks RTP representability of the header, not the entropy-coded image.
+The payload test offers optimized JPEG and then standard JPEG to the
+same sender. Boundless's JPEG MTU test covers sampling and table errors.
+Reassess when a released payloader exposes synchronous header validation.
