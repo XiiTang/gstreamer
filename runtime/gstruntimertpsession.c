@@ -461,11 +461,11 @@ gst_runtime_rtp_session_try_write_frame (GstRuntimeRtpSession *s, const guint8 *
   else
     {
       GstBuffer *buffer = gst_buffer_new_memdup (data, length);
-      if (s->jpeg && !gst_runtime_jpeg_validate (buffer))
+      if (s->jpeg && (result = gst_runtime_jpeg_validate (buffer)) != GST_FLOW_OK)
         {
           gst_buffer_unref (buffer);
           g_mutex_unlock (&s->writers[0]);
-          return GST_FLOW_CUSTOM_ERROR_1;
+          return result;
         }
       GST_BUFFER_PTS (buffer) = pts;
       GST_BUFFER_DURATION (buffer) = duration;

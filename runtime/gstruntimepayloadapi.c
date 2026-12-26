@@ -1,7 +1,7 @@
 #include "gstruntimepayloadapi.h"
 #include "../subprojects/gst-plugins-good/gst/rtp/gstrtpjpegpay.h"
 
-gboolean
+gint
 gst_runtime_jpeg_validate (GstBuffer *buffer)
 {
   return gst_rtp_jpeg_pay_validate (buffer);

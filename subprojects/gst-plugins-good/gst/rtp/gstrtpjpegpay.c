@@ -504,7 +504,7 @@ no_table:
   }
 }
 
-static gboolean
+static gint
 gst_rtp_jpeg_pay_read_sof (GstRtpJPEGPay * pay, GstBufferMemoryMap * memory,
     CompInfo info[], RtpQuantTable tables[], gulong tables_elements)
 {
@@ -587,56 +587,56 @@ gst_rtp_jpeg_pay_read_sof (GstRtpJPEGPay * pay, GstBufferMemoryMap * memory,
   if (!(info[2].samp == 0x11))
     goto invalid_comp;
 
-  return TRUE;
+  return GST_FLOW_OK;
 
   /* ERRORS */
 wrong_size:
   {
     if (!pay)
-      return FALSE;
+      return GST_JPEG_SOF_SIZE;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong size %u (needed %u).", (guint) memory->total_size, off + 17),
         (NULL));
-    return FALSE;
+    return GST_JPEG_SOF_SIZE;
   }
 wrong_length:
   {
     if (!pay)
-      return FALSE;
+      return GST_JPEG_SOF_LENGTH;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong SOF length %u.", sof_size), (NULL));
-    return FALSE;
+    return GST_JPEG_SOF_LENGTH;
   }
 bad_precision:
   {
     if (!pay)
-      return FALSE;
+      return GST_JPEG_SAMPLE_PRECISION;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong precision, expecting 8."), (NULL));
-    return FALSE;
+    return GST_JPEG_SAMPLE_PRECISION;
   }
 invalid_dimension:
   {
     if (!pay)
-      return FALSE;
+      return GST_JPEG_DIMENSIONS;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong dimension, size %ux%u", width, height), (NULL));
-    return FALSE;
+    return GST_JPEG_DIMENSIONS;
   }
 bad_components:
   {
     if (!pay)
-      return FALSE;
+      return GST_JPEG_COMPONENT_COUNT;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT,
         ("Wrong number of components"), (NULL));
-    return FALSE;
+    return GST_JPEG_COMPONENT_COUNT;
   }
 invalid_comp:
   {
     if (!pay)
-      return FALSE;
+      return GST_JPEG_SAMPLING;
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT, ("Invalid component"), (NULL));
-    return FALSE;
+    return GST_JPEG_SAMPLING;
   }
 }
 
@@ -704,21 +704,21 @@ wrong_size:
 
 /* RFC 2435 types 0/1 carry the standard tables implicitly. Dropping a
  * custom DHT would change the decoded image, so reject it before output. */
-static gboolean
+static gint
 gst_rtp_jpeg_pay_read_huffman (GstBufferMemoryMap * memory)
 {
   guint end, length;
   if (memory->total_size - memory->offset < 2)
-    return FALSE;
+    return GST_JPEG_HUFFMAN_LENGTH;
   length = parse_mem_inc_offset_guint16 (memory);
   if (length < 2 || length - 2 > memory->total_size - memory->offset)
-    return FALSE;
+    return GST_JPEG_HUFFMAN_LENGTH;
   end = memory->offset + length - 2;
   while (memory->offset < end) {
     const guint8 *counts, *symbols;
     guint count, selector;
     if (end - memory->offset < 17)
-      return FALSE;
+      return GST_JPEG_HUFFMAN_LENGTH;
     selector = parse_mem_inc_offset_guint8 (memory);
     switch (selector) {
       case 0x00: counts = lum_dc_codelens; symbols = lum_dc_symbols;
@@ -729,35 +729,36 @@ gst_rtp_jpeg_pay_read_huffman (GstBufferMemoryMap * memory)
         count = sizeof (lum_ac_symbols); break;
       case 0x11: counts = chm_ac_codelens; symbols = chm_ac_symbols;
         count = sizeof (chm_ac_symbols); break;
-      default: return FALSE;
+      default: return GST_JPEG_HUFFMAN_SELECTOR;
     }
     for (guint i = 0; i < 16; i++)
       if (parse_mem_inc_offset_guint8 (memory) != counts[i])
-        return FALSE;
+        return GST_JPEG_HUFFMAN_COUNTS;
     if (count > end - memory->offset)
-      return FALSE;
+      return GST_JPEG_HUFFMAN_LENGTH;
     for (guint i = 0; i < count; i++)
       if (parse_mem_inc_offset_guint8 (memory) != symbols[i])
-        return FALSE;
+        return GST_JPEG_HUFFMAN_SYMBOLS;
   }
-  return TRUE;
+  return GST_FLOW_OK;
 }
 
-static gboolean
+static gint
 gst_rtp_jpeg_pay_read_scan (GstBufferMemoryMap * memory, CompInfo info[])
 {
   if (memory->total_size - memory->offset < 12 ||
       parse_mem_inc_offset_guint16 (memory) != 12 ||
       parse_mem_inc_offset_guint8 (memory) != 3)
-    return FALSE;
+    return GST_JPEG_SCAN_HEADER;
   for (guint i = 0; i < 3; i++) {
-    if (parse_mem_inc_offset_guint8 (memory) != info[i].id ||
-        parse_mem_inc_offset_guint8 (memory) != (i == 0 ? 0x00 : 0x11))
-      return FALSE;
+    if (parse_mem_inc_offset_guint8 (memory) != info[i].id)
+      return GST_JPEG_SCAN_COMPONENT;
+    if (parse_mem_inc_offset_guint8 (memory) != (i == 0 ? 0x00 : 0x11))
+      return GST_JPEG_SCAN_SELECTOR;
   }
   return parse_mem_inc_offset_guint8 (memory) == 0 &&
       parse_mem_inc_offset_guint8 (memory) == 63 &&
-      parse_mem_inc_offset_guint8 (memory) == 0;
+      parse_mem_inc_offset_guint8 (memory) == 0 ? GST_FLOW_OK : GST_JPEG_SCAN_PARAMETERS;
 }
 
 static RtpJpegMarker
@@ -804,6 +805,8 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
   gboolean discont;
   GstBufferMemoryMap memory;
 
+  gint refusal = GST_FLOW_ERROR;
+
   /* A NULL payload runs the same parser at private frame admission,
    * without touching streaming state or posting to the pipeline bus. */
   pay = basepayload ? GST_RTP_JPEG_PAY (basepayload) : NULL;
@@ -836,12 +839,14 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
         gst_rtp_jpeg_pay_skipping_marker (&memory);
         break;
       case JPEG_MARKER_DHT:
-        if (!gst_rtp_jpeg_pay_read_huffman (&memory))
+        refusal = gst_rtp_jpeg_pay_read_huffman (&memory);
+        if (refusal)
           goto invalid_huffman;
         break;
       case JPEG_MARKER_SOF:
-        if (!gst_rtp_jpeg_pay_read_sof (pay, &memory, info, tables,
-                G_N_ELEMENTS (tables)))
+        refusal = gst_rtp_jpeg_pay_read_sof (pay, &memory, info, tables,
+            G_N_ELEMENTS (tables));
+        if (refusal)
           goto invalid_format;
         sof_found = TRUE;
         break;
@@ -853,7 +858,9 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
       case JPEG_MARKER_SOS:
         sos_found = TRUE;
         GST_LOG_OBJECT (pay, "SOS found");
-        if (!sof_found || !gst_rtp_jpeg_pay_read_scan (&memory, info))
+        refusal = sof_found ? gst_rtp_jpeg_pay_read_scan (&memory, info) :
+            GST_JPEG_MISSING_SOF;
+        if (refusal)
           goto invalid_huffman;
         jpeg_header_size = memory.offset;
         break;
@@ -881,8 +888,10 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
         break;
     }
   }
-  if (!pay && (!sos_found || memory.offset == memory.total_size))
+  if (!pay && (!sos_found || memory.offset == memory.total_size)) {
+    refusal = sos_found ? GST_JPEG_EMPTY_SCAN : GST_JPEG_MISSING_SCAN;
     goto refused;
+  }
   if (!dqt_found || !sof_found)
     goto unsupported_jpeg;
 
@@ -922,12 +931,16 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
       guint qt;
 
       qt = info[i].qt;
-      if (qt >= G_N_ELEMENTS (tables))
+      if (qt >= G_N_ELEMENTS (tables)) {
+        refusal = i ? GST_JPEG_CB_SELECTOR : GST_JPEG_Y_SELECTOR;
         goto invalid_quant;
+      }
 
       qsize = tables[qt].size;
-      if (qsize == 0)
+      if (qsize == 0) {
+        refusal = i ? GST_JPEG_MISSING_CB : GST_JPEG_MISSING_Y;
         goto invalid_quant;
+      }
 
       quant_header.precision |= (qsize == 64 ? 0 : (1 << i));
       quant_data_size += qsize;
@@ -942,12 +955,21 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
     if (info[2].qt != info[1].qt) {
       guint8 coefficients[128];
       const RtpQuantTable *cb = &tables[info[1].qt];
-      if (info[2].qt >= G_N_ELEMENTS (tables))
+      if (info[2].qt >= G_N_ELEMENTS (tables)) {
+        refusal = GST_JPEG_CR_SELECTOR;
         goto refused;
+      }
       const RtpQuantTable *cr = &tables[info[2].qt];
-      if (cr->size != cb->size ||
-          gst_buffer_extract (buffer, cb->offset, coefficients, cb->size) != cb->size ||
-          gst_buffer_memcmp (buffer, cr->offset, coefficients, cb->size) != 0)
+      if (!cr->size)
+        refusal = GST_JPEG_MISSING_CR;
+      else if (cr->size != cb->size)
+        refusal = GST_JPEG_CHROMA_PRECISION;
+      else if (gst_buffer_extract (buffer, cb->offset, coefficients,
+              cb->size) != cb->size)
+        refusal = GST_JPEG_TABLE_READ;
+      else if (gst_buffer_memcmp (buffer, cr->offset, coefficients, cb->size))
+        refusal = GST_JPEG_CHROMA_COEFFICIENTS;
+      if (refusal)
         goto refused;
     }
     gst_buffer_memory_unmap (&memory);
@@ -1078,7 +1100,7 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
 
 refused:
   gst_buffer_memory_unmap (&memory);
-  return GST_FLOW_ERROR;
+  return (GstFlowReturn) refusal;
 
   /* ERRORS */
 invalid_huffman:
@@ -1093,8 +1115,10 @@ invalid_huffman:
   }
 unsupported_jpeg:
   {
-    if (!pay)
+    if (!pay) {
+      refusal = GST_JPEG_MISSING_DQT;
       goto refused;
+    }
     GST_ELEMENT_WARNING (pay, STREAM, FORMAT, ("Unsupported JPEG"), (NULL));
     gst_buffer_memory_unmap (&memory);
     gst_buffer_unref (buffer);
@@ -1127,10 +1151,10 @@ invalid_quant:
   }
 }
 
-gboolean
+gint
 gst_rtp_jpeg_pay_validate (GstBuffer * buffer)
 {
-  return gst_rtp_jpeg_pay_handle_buffer (NULL, buffer) == GST_FLOW_OK;
+  return gst_rtp_jpeg_pay_handle_buffer (NULL, buffer);
 }
 
 static void

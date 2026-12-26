@@ -57,7 +57,38 @@ struct _GstRtpJPEGPayClass
 
 GType gst_rtp_jpeg_pay_get_type (void);
 
-gboolean gst_rtp_jpeg_pay_validate (GstBuffer * buffer);
+/* Private admission results. Streaming keeps the normal GstFlowReturn. */
+typedef enum {
+  GST_JPEG_SOF_SIZE = -110,
+  GST_JPEG_SOF_LENGTH = -111,
+  GST_JPEG_SAMPLE_PRECISION = -112,
+  GST_JPEG_DIMENSIONS = -113,
+  GST_JPEG_COMPONENT_COUNT = -114,
+  GST_JPEG_SAMPLING = -115,
+  GST_JPEG_HUFFMAN_LENGTH = -116,
+  GST_JPEG_HUFFMAN_SELECTOR = -117,
+  GST_JPEG_HUFFMAN_COUNTS = -118,
+  GST_JPEG_HUFFMAN_SYMBOLS = -119,
+  GST_JPEG_SCAN_HEADER = -120,
+  GST_JPEG_SCAN_COMPONENT = -121,
+  GST_JPEG_SCAN_SELECTOR = -122,
+  GST_JPEG_SCAN_PARAMETERS = -123,
+  GST_JPEG_MISSING_SOF = -124,
+  GST_JPEG_MISSING_SCAN = -125,
+  GST_JPEG_EMPTY_SCAN = -126,
+  GST_JPEG_MISSING_DQT = -127,
+  GST_JPEG_Y_SELECTOR = -128,
+  GST_JPEG_CB_SELECTOR = -129,
+  GST_JPEG_CR_SELECTOR = -130,
+  GST_JPEG_MISSING_Y = -131,
+  GST_JPEG_MISSING_CB = -132,
+  GST_JPEG_MISSING_CR = -133,
+  GST_JPEG_CHROMA_PRECISION = -134,
+  GST_JPEG_CHROMA_COEFFICIENTS = -135,
+  GST_JPEG_TABLE_READ = -136,
+} GstRtpJpegRefusal;
+
+gint gst_rtp_jpeg_pay_validate (GstBuffer * buffer);
 
 G_END_DECLS
 #endif /* __GST_RTP_JPEG_PAY_H__ */

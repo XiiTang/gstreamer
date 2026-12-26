@@ -1,4 +1,5 @@
 #include "test_notify.h"
+#include "../../subprojects/gst-plugins-good/gst/rtp/gstrtpjpegpay.h"
 #include "test_sink.h"
 #include "gstruntimepayload.h"
 #include "gstruntimertpsession.h"
@@ -278,7 +279,7 @@ jpeg_rejection (const gchar *directory)
   g_assert_nonnull (send);
   g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, (guint8 *)data, length, 0,
                                                           GST_CLOCK_TIME_NONE),
-                   ==, GST_FLOW_CUSTOM_ERROR_1);
+                   ==, GST_JPEG_HUFFMAN_COUNTS);
   /* Three 8-bit tables and a scan using different Cb and Cr selectors. */
   guint8 jpeg[6 + 3 * 65 + 19 + 14 + 3] = { 0xff, 0xd8, 0xff, 0xdb, 0, 197 };
   for (guint i = 0; i < 3; i++)
@@ -290,16 +291,26 @@ jpeg_rejection (const gchar *directory)
                     0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0, 1, 0xff, 0xd9 };
   memcpy (jpeg + 6 + 3 * 65, tail, sizeof (tail));
   GstBuffer *same = gst_buffer_new_memdup (jpeg, sizeof (jpeg));
-  g_assert_true (gst_runtime_jpeg_validate (same));
+  g_assert_cmpint (gst_runtime_jpeg_validate (same), ==, GST_FLOW_OK);
   gst_buffer_unref (same);
+  /* One extra byte for each of the 64 Cr coefficients. */
+  guint8 wide[sizeof (jpeg) + 64] = { 0 };
+  memcpy (wide, jpeg, 6 + 2 * 65);
+  wide[4] = 1;
+  wide[5] = 5;
+  wide[6 + 2 * 65] = 0x12;
+  memcpy (wide + 6 + 3 * 65 + 64, tail, sizeof (tail));
+  g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, wide, sizeof (wide), 0,
+                                                           GST_CLOCK_TIME_NONE),
+                   ==, GST_JPEG_CHROMA_PRECISION);
   jpeg[6 + 3 * 65 - 1] = 2;
   g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, jpeg, sizeof (jpeg), 0,
                                                             GST_CLOCK_TIME_NONE),
-                   ==, GST_FLOW_CUSTOM_ERROR_1);
+                   ==, GST_JPEG_CHROMA_COEFFICIENTS);
   jpeg[6 + 3 * 65 + 18] = 3;
   g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, jpeg, sizeof (jpeg), 0,
                                                             GST_CLOCK_TIME_NONE),
-                   ==, GST_FLOW_CUSTOM_ERROR_1);
+                   ==, GST_JPEG_MISSING_CR);
   g_free (path);
   g_free (data);
   path = g_build_filename (directory, "jpeg", NULL);

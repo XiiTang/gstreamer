@@ -1134,6 +1134,13 @@ colour. At private admission compare precision and coefficients when
 the selectors differ. The jpeg_rejection test covers identical contents
 under different IDs, missing and different Cr tables and a valid next
 frame. Stock streaming and warning handling are unchanged.
+Our original Boolean validation lost the reader's reason. Private flow
+results now distinguish the frame, scan, Huffman and quantization fields
+at the deciding checks. Session::try_write_frame reports these reasons
+to RTP and RTSP callers. jpeg_rejection checks Huffman counts, Cr table
+presence, precision and coefficients, and subsequent delivery. There is
+no change to upstream streaming errors, queue admission, retries or
+shutdown. GStreamer 1.28.10 still lacks this private admission path.
 Reassess when a released payloader exposes synchronous header validation.
 
 ## Inbound SRTP validation
