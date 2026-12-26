@@ -686,11 +686,12 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
           gst_caps_unref (result);
           return -2;
         }
-      /* This backend emits H264 non-interleaved packets and AAC-hbr AU headers.
-       * Missing H264 packetization-mode means mode 0, not a wildcard for mode 1. */
+      /* RFC 6184 section 6.2 defaults to single NAL units. The depayloader
+       * accepts them, but our payloader can also emit fragments. */
       valid = gst_caps_can_intersect (declared, result);
       if (codec.format == GST_RUNTIME_PAYLOAD_H264)
-        valid = valid && number_field (actual, "packetization-mode", 1, FALSE);
+        valid = valid && (number_field (actual, "packetization-mode", 1, FALSE)
+                          || (!record && number_field (actual, "packetization-mode", 0, TRUE)));
       if (codec.format == GST_RUNTIME_PAYLOAD_H265)
         valid = valid && number_field (actual, "sprop-max-don-diff", 0, TRUE);
       if (codec.format == GST_RUNTIME_PAYLOAD_PCMA || codec.format == GST_RUNTIME_PAYLOAD_PCMU)

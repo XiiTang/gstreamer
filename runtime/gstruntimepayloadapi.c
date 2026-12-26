@@ -37,7 +37,6 @@ gst_runtime_payload_caps (const GstRuntimePayloadSettings *s)
                                   "payload", G_TYPE_INT, (gint)s->payload_type, NULL);
       if (s->format == GST_RUNTIME_PAYLOAD_H264)
         {
-          gst_caps_set_simple (caps, "packetization-mode", G_TYPE_STRING, "1", NULL);
           parameter (caps, "sprop-parameter-sets", s->h264_parameter_sets);
         }
       else if (s->format == GST_RUNTIME_PAYLOAD_H265)

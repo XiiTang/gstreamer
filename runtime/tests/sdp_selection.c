@@ -91,7 +91,13 @@ main (int argc, char **argv)
   s.clock_rate = 90000;
 #define H264 "m=video 0 RTP/AVP 96\r\na=control:track\r\na=rtpmap:96 H264/90000\r\n"
   CHECK (H264 "a=fmtp:96 packetization-mode=1\r\n", &s, "AVP", TRUE);
-  CHECK (H264, &s, "AVP", FALSE);
+  CHECK (H264, &s, "AVP", TRUE);
+  CHECK (H264 "a=fmtp:96 packetization-mode=0\r\n", &s, "AVP", TRUE);
+  check (H264, &s, "AVP", "tcp", TRUE, "rtsp://localhost/media/track", FALSE);
+  check (H264 "a=fmtp:96 packetization-mode=0\r\n", &s, "AVP", "tcp", TRUE,
+         "rtsp://localhost/media/track", FALSE);
+  check (H264 "a=fmtp:96 packetization-mode=1\r\n", &s, "AVP", "tcp", TRUE,
+         "rtsp://localhost/media/track", TRUE);
   CHECK (H264 "a=fmtp:96 packetization-mode=2\r\n", &s, "AVP", FALSE);
   codec.format = GST_RUNTIME_PAYLOAD_H265;
   CHECK (H264 "a=fmtp:96 packetization-mode=1\r\n", &s, "AVP", FALSE);

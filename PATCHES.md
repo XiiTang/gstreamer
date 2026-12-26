@@ -1077,3 +1077,13 @@ In an AddressSanitizer build of this branch (`rt-241276b7`), the
 `elements_rtpsession` suite exceeded meson's 180-second suite timeout and was
 killed. The other three suites passed in that run: `elements_rtph264`,
 `elements_rtph265` and `elements_rtpjitterbuffer`.
+
+## H264 single NAL playback
+
+The stock depayloader accepts single NAL units. The private receive caps
+forced mode 1 at selection and again at session creation, preventing
+Boundless RTSP playback with RFC 6184's default mode. Leave the receive
+template open and check the direction in the private SDP selector.
+`runtime/tests/sdp_selection.c` covers absent and explicit mode 0, mode 1
+for both directions and refusal of interleaved mode 2. Recording still
+requires mode 1 because the payloader can fragment frames.
