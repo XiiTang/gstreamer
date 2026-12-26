@@ -33,8 +33,10 @@ compare_tracks (guint64 offset)
                        &length, 5 * GST_SECOND), ==, 0);
       guint32 timestamp = GST_READ_UINT32_BE (data + 4);
       g_assert_cmpuint (timestamp, ==, i * offset / 125000);
+      gint64 deadline = g_get_monotonic_time () + 60 * G_USEC_PER_SEC;
       do
         {
+          g_assert_cmpint (g_get_monotonic_time (), <, deadline);
           gst_runtime_rtp_session_report (tracks[i], 5 * GST_MSECOND);
           g_assert_cmpint (gst_runtime_rtp_session_read (tracks[i], 2, data, sizeof (data),
                            &length, 5 * GST_SECOND), ==, 0);
