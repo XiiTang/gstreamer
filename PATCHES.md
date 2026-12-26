@@ -1158,3 +1158,12 @@ Upstream 1.28.10 still rejects the padding. Keep its numeric check and
 the existing offer, list and version 2 width rules. rtsp_transport tests
 both versions and malformed values. No change to session expiry, socket
 lifetime or retry. Reassess when the upstream parser accepts this spelling.
+
+## Match an appended relative media control
+
+Boundless bindMedia checks the track already selected by SETUP. Upstream
+1.28.10 has no private selector. Keep URI resolution and also compare
+a relative track appended to the full base, preserving its scheme, host,
+port and query. No authority substitution or new request occurs. The
+sdp_selection fixture checks both spellings and changed origins and
+queries. Refusal, deadlines and cancellation are otherwise unchanged.

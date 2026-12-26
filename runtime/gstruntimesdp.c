@@ -442,8 +442,9 @@ control_uri (const char *text)
   g_uri_unref (uri);
   return valid;
 }
-int
-gst_runtime_sdp_control (GstRuntimeSdp *s, int media, const char *base, char **result)
+static int
+resolve_control (GstRuntimeSdp *s, int media, const char *base, char **result,
+                 const char **reference)
 {
   if (!s || !base || !result || media < -1
       || (media >= 0 && (guint)media >= gst_runtime_sdp_media_count (s)) || !control_uri (base))
@@ -462,8 +463,9 @@ gst_runtime_sdp_control (GstRuntimeSdp *s, int media, const char *base, char **r
     }
   if (!control)
     return media == 0 && gst_runtime_sdp_media_count (s) == 1
-               ? gst_runtime_sdp_control (s, -1, base, result)
+               ? resolve_control (s, -1, base, result, reference)
                : 0;
+  *reference = control;
   if (!strcmp (control, "*"))
     *result = g_strdup (base);
   else
@@ -475,6 +477,35 @@ gst_runtime_sdp_control (GstRuntimeSdp *s, int media, const char *base, char **r
     }
   return 0;
 }
+int
+gst_runtime_sdp_control (GstRuntimeSdp *s, int media, const char *base, char **result)
+{
+  const char *reference = NULL;
+  return resolve_control (s, media, base, result, &reference);
+}
+
+/* Some cameras append their track name after the entire presentation
+ * URI, even after a query. Compare against the existing SETUP only. */
+static gboolean
+matches_track (GstRuntimeSdp *s, guint media, const char *base, const char *track)
+{
+  gchar *resolved = NULL;
+  const char *reference = NULL;
+  if (resolve_control (s, media, base, &resolved, &reference) || !resolved)
+    return FALSE;
+  gboolean matches = gst_rtsp_runtime_same_control (resolved, track);
+  g_free (resolved);
+  if (matches || !*reference || strchr ("/*?#", *reference) || g_uri_peek_scheme (reference))
+    return matches;
+  /* The separator keeps the complete validated authority (including
+   * scheme and port) intact. No host from the SDP replaces it. */
+  gchar *candidate = g_strconcat (base, g_str_has_suffix (base, "/") ? "" : "/",
+                                  reference, NULL);
+  matches = gst_rtsp_runtime_same_control (candidate, track);
+  g_free (candidate);
+  return matches;
+}
+
 void
 gst_runtime_sdp_text_free (char *text)
 {
@@ -624,10 +655,7 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
   g_free (full);
   g_free (suffix);
   g_free (protocol);
-  gchar *control = NULL;
-  valid = valid && gst_runtime_sdp_control (s, media, base, &control) == 0 && control
-          && gst_rtsp_runtime_same_control (control, uri);
-  g_free (control);
+  valid = valid && matches_track (s, media, base, uri);
   GstCaps *caps = payload_caps (s, media, settings->payload_type);
   if (!valid || !caps || !gst_caps_is_fixed (caps))
     return -2;

@@ -103,6 +103,25 @@ main (int argc, char **argv)
   GstRuntimeRtpSettings s = { .ssrc = 1, .payload_type = 0, .clock_rate = 8000 };
   const char *pcmu = "m=audio 0 RTP/AVP 0\r\na=control:track\r\n";
   CHECK (pcmu, &s, "AVP", TRUE);
+  GstRuntimeSdp *description = NULL;
+  const char *camera = HEADER "m=audio 0 RTP/AVP 0\r\na=control:trackID=5\r\n";
+  g_assert_cmpint (gst_runtime_sdp_new ((const guint8 *)camera, strlen (camera), &description),
+                   ==, 0);
+  const char *tracks[] = { "rtsp://localhost:554/live?ch=1/trackID=5",
+                           "rtsp://localhost:554/trackID=5",
+                           "rtsp://localhost:554/live?ch=2/trackID=5",
+                           "rtsp://localhost:555/live?ch=1/trackID=5",
+                           "rtsps://localhost:554/live?ch=1/trackID=5",
+                           "rtsp://other:554/live?ch=1/trackID=5" };
+  for (guint i = 0; i < G_N_ELEMENTS (tracks); i++)
+    {
+      GstCaps *caps = NULL;
+      int result = gst_runtime_sdp_select (description, 0, "rtsp://localhost:554/live?ch=1",
+                                           tracks[i], "AVP", "tcp", FALSE, &s, &caps);
+      g_assert_cmpint (result, ==, i < 2 ? 0 : -2);
+      gst_runtime_sdp_selection_free (caps);
+    }
+  gst_runtime_sdp_free (description);
   CHECK (pcmu, &s, "SAVP", FALSE);
   check (pcmu, &s, "AVP", "tcp", FALSE, "rtsp://localhost/other", FALSE);
   s.payload_type = 8;
