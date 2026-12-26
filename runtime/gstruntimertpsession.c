@@ -178,6 +178,7 @@ new_session (const GstRuntimeRtpSettings *settings,
   s->diagnostic_sink = *sink;
   s->wake = wake;
   g_mutex_init (&s->stop_mutex);
+  g_mutex_init (&s->pressure.lock);
   g_cond_init (&s->stop_done);
   s->stop_outcome.state_change = GST_STATE_CHANGE_SUCCESS;
   s->settings = *settings;
