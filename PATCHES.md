@@ -1178,3 +1178,13 @@ line and token bounds, singleton rules and the control, direction,
 payload, clock, feedback and certificate checks used by bindMedia.
 sdp_selection covers missing and reordered fields, extra origin numbers
 and an unrelated application section. No changes to network or cleanup.
+
+## Project encoded sender reports onto one frame timeline
+
+The runtime supplied Program PTS where the session assumed pipeline time.
+Share the first admitted frame's PTS and NTP mapping across encoded senders
+in one Process. Use it only for sender report interpolation on that source.
+Raw packets, incoming timestamps, scheduling and wire RTP offsets are unchanged.
+This is a runtime integration defect. Retire the hook when the session
+accepts an external frame timeline. runtime/tests/frame_timeline.c compares
+actual reports at equal PTS and at unequal PTS with staggered admission.

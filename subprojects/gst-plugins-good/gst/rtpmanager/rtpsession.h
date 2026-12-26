@@ -236,6 +236,11 @@ typedef struct {
  *
  * The RTP session manager object
  */
+typedef struct {
+  guint32 ssrc;
+  guint64 origin;
+} RTPFrameTimeline;
+
 struct _RTPSession {
   GObject       object;
 

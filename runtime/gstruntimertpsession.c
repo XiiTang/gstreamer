@@ -2,6 +2,7 @@
 #define GLIB_DISABLE_DEPRECATION_WARNINGS
 #include "gstruntimertpsession.h"
 #include "../subprojects/gst-plugins-good/gst/rtpmanager/rtpsession.h"
+#include "../subprojects/gst-plugins-good/gst/rtpmanager/gstrtputils.h"
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/rtp/gstrtcpbuffer.h>
@@ -445,6 +446,14 @@ int
 gst_runtime_rtp_session_try_write_frame (GstRuntimeRtpSession *s, const guint8 *data, gsize length,
                                          guint64 pts, guint64 duration)
 {
+  return gst_runtime_rtp_session_write_timed (s, data, length, pts, duration, FALSE, NULL);
+}
+
+int
+gst_runtime_rtp_session_write_timed (GstRuntimeRtpSession *s, const guint8 *data, gsize length,
+                                     guint64 pts, guint64 duration, gboolean anchored,
+                                     guint64 *origin)
+{
   if (!s || !s->encoded || !data || !length || length > 16 * 1024 * 1024
       || pts == GST_CLOCK_TIME_NONE)
     return GST_FLOW_ERROR;
@@ -466,6 +475,18 @@ gst_runtime_rtp_session_try_write_frame (GstRuntimeRtpSession *s, const guint8 *
           gst_buffer_unref (buffer);
           g_mutex_unlock (&s->writers[0]);
           return result;
+        }
+      /* Install once, before the streaming thread can observe the packet.
+       * Unsigned subtraction retains large PTS across a wrapped origin. */
+      if (origin && !g_object_get_data (s->engine, "runtime-frame-timeline"))
+        {
+          RTPFrameTimeline *timeline = g_new (RTPFrameTimeline, 1);
+          timeline->ssrc = s->settings.ssrc;
+          if (!anchored)
+            *origin = (guint64)g_get_real_time () * GST_USECOND
+                      + GST_RTP_NTP_UNIX_OFFSET * GST_SECOND - pts;
+          timeline->origin = *origin;
+          g_object_set_data_full (s->engine, "runtime-frame-timeline", timeline, g_free);
         }
       GST_BUFFER_PTS (buffer) = pts;
       GST_BUFFER_DURATION (buffer) = duration;

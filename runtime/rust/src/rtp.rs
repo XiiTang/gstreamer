@@ -256,6 +256,15 @@ unsafe extern "C" {
         pts: u64,
         duration: u64,
     ) -> i32;
+    fn gst_runtime_rtp_session_write_timed(
+        session: *mut c_void,
+        data: *const u8,
+        length: usize,
+        pts: u64,
+        duration: u64,
+        anchored: i32,
+        origin: *mut u64,
+    ) -> i32;
     fn gst_runtime_rtp_session_pull(
         session: *mut c_void,
         port: i32,
@@ -388,6 +397,10 @@ pub(crate) fn with_settings<T>(
     };
     Ok(result)
 }
+/// Shared by the encoded senders on one Program clock.
+#[derive(Default)]
+pub struct FrameTimeline(std::sync::Mutex<Option<u64>>);
+
 impl Session {
     #[cfg(feature = "test-support")]
     pub fn is_avpf(&self) -> bool {
@@ -473,6 +486,39 @@ impl Session {
             )
         } {
             0 => Ok(true),
+            1 => Ok(false),
+            code => Err(Error(code)),
+        }
+    }
+    /// Share the first admitted frame's PTS to NTP mapping. Once initialized,
+    /// independent senders need no serialization across native admission.
+    pub fn try_write_timed(
+        &mut self,
+        timeline: &FrameTimeline,
+        bytes: &[u8],
+        pts: u64,
+        duration: Option<u64>,
+    ) -> Result<bool, Error> {
+        let guard = timeline.0.lock().unwrap();
+        let mut origin = guard.unwrap_or_default();
+        let mut first = guard.is_none().then_some(guard);
+        match unsafe {
+            gst_runtime_rtp_session_write_timed(
+                self.inner.raw.as_ptr(),
+                bytes.as_ptr(),
+                bytes.len(),
+                pts,
+                duration.unwrap_or(u64::MAX),
+                i32::from(first.is_none()),
+                &mut origin,
+            )
+        } {
+            0 => {
+                if let Some(ref mut slot) = first {
+                    **slot = Some(origin);
+                }
+                Ok(true)
+            }
             1 => Ok(false),
             code => Err(Error(code)),
         }

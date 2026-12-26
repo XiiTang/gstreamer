@@ -4060,8 +4060,15 @@ session_start_rtcp (RTPSession * sess, ReportData * data)
     GST_DEBUG ("create SR for SSRC %08x", own->ssrc);
     gst_rtcp_buffer_add_packet (rtcp, GST_RTCP_TYPE_SR, packet);
 
-    /* get latest stats */
-    if (!rtp_source_get_new_sr (own, data->ntpnstime, data->running_time,
+    /* Encoded input carries Program PTS, not pipeline running time.
+     * Keep scheduling and the NTP sample unchanged. Only project that
+     * sample onto the frame clock for this sender, never a raw source. */
+    const RTPFrameTimeline *timeline = g_object_get_data (G_OBJECT (sess),
+        "runtime-frame-timeline");
+    GstClockTime report_time = data->running_time;
+    if (timeline && timeline->ssrc == own->ssrc)
+      report_time = data->ntpnstime - timeline->origin;
+    if (!rtp_source_get_new_sr (own, data->ntpnstime, report_time,
             &ntptime, &rtptime, &packet_count, &octet_count)) {
       gst_rtcp_buffer_unmap (&data->rtcpbuf);
       gst_buffer_unref (data->rtcp);
