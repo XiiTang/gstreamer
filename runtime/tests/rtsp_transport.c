@@ -431,6 +431,9 @@ explicit_state (GstRTSPVersion version)
   g_assert_nonnull (negotiated);
   g_assert_cmpint (negotiated->interleaved.min, ==, 0);
   g_assert_cmpint (negotiated->interleaved.max, ==, 1);
+  g_assert_nonnull (negotiated->ssrcs);
+  g_assert_cmpuint (negotiated->ssrcs->len, ==, 1);
+  g_assert_cmpuint (g_array_index (negotiated->ssrcs, guint32, 0), ==, 0x16);
   guint64 seconds, age;
   gboolean explicit_timeout;
   g_assert_true (
@@ -560,6 +563,8 @@ versioned_transport (void)
   g_assert_cmpuint (copy->ssrcs->len, ==, 2);
   g_free (encoded);
   g_assert_cmpint (gst_rtsp_transport_parse_version (v2, GST_RTSP_VERSION_1_0, t), <, 0);
+  const gchar *padded = "RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=    00000016";
+  g_assert_cmpint (gst_rtsp_transport_parse_version (padded, GST_RTSP_VERSION_1_0, t), <, 0);
   const gchar *v1
       = "RTP/"
         "AVP;unicast;client_port=8000-8001;server_port=9000-9001;source=127.0.0.1;mode=\"RECORD\"";
