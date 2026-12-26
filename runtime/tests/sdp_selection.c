@@ -92,14 +92,18 @@ send_after_selection (const char *fmtp, int expected)
 }
 
 #define CHECK(t, s, p, ok) check (t, s, p, "tcp", FALSE, "rtsp://localhost/media/track", ok)
-int
-main (int argc, char **argv)
+static void
+recording (void)
 {
-  gst_init (&argc, &argv);
-  fields_of_a_format ();
   send_after_selection ("", GST_FLOW_CUSTOM_ERROR_2);
   send_after_selection ("a=fmtp:96 packetization-mode=0\r\n", GST_FLOW_CUSTOM_ERROR_2);
   send_after_selection ("a=fmtp:96 packetization-mode=1\r\n", GST_FLOW_OK);
+}
+
+static void
+selection (void)
+{
+  fields_of_a_format ();
   GstRuntimeRtpSettings s = { .ssrc = 1, .payload_type = 0, .clock_rate = 8000 };
   const char *prefixes[] = {
     "v=0\r\no=- 14665860 31787219 1 IN IP4 192.168.4.226\r\na=recvonly\r\nt=0 0\r\ns=camera\r\n",
@@ -230,4 +234,14 @@ main (int argc, char **argv)
       &s, "AVPF", FALSE);
   g_print ("PASS native SDP selection: identity, profile, payload, clock, inherited control, "
            "transport, direction, codec modes, Opus hints, feedback and RTX mapping\n");
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  gst_init (&argc, &argv);
+  g_test_add_func ("/sdp/selection", selection);
+  g_test_add_func ("/sdp/recording", recording);
+  return g_test_run ();
 }
