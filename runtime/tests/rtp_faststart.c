@@ -317,6 +317,8 @@ main (void)
   settings.rtx = &rtx;
   settings.avpf = TRUE;
   settings.feedback = 1;
+  settings.reports = TRUE;
+  settings.rtcp_min_interval = 100 * GST_MSECOND;
   loss_while_full (&settings);
   return 0;
 }
