@@ -84,9 +84,26 @@ send_after_selection (const char *fmtp, int expected)
   g_free (body);
   guint8 nal[1024];
   memset (nal, 1, sizeof (nal));
-  memcpy (nal, "\0\0\0\1\x65", 5);
+  const guint8 prefix[] = { 0, 0, 0, 1, 0x67, 0x42, 0, 0x1f, 0x95, 0xa8, 0x14, 1,
+                            0x6e, 0x40, 0, 0, 0, 1, 0x68, 0xce, 6, 0xe2,
+                            0, 0, 0, 1, 0x65, 0x88 };
+  memcpy (nal, prefix, sizeof (prefix));
   g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (session, nal, sizeof (nal), 0,
                                                             GST_CLOCK_TIME_NONE), ==, expected);
+  if (expected == GST_FLOW_OK)
+    {
+      guint8 packet[512];
+      gsize length;
+      do
+        {
+          g_assert_cmpint (gst_runtime_rtp_session_read (session, 0, packet, sizeof (packet),
+                           &length, 5 * GST_SECOND), ==, 0);
+          g_assert_cmpuint (length, >=, 14);
+        }
+      while (!(packet[1] & 128));
+      g_assert_cmpuint (packet[12] & 31, ==, 28);
+      g_assert_cmpuint (packet[13] & 0x5f, ==, 0x45);
+    }
   gst_runtime_rtp_session_free (session);
   test_sink_assert_none (&facts);
 }

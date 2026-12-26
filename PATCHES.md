@@ -1225,3 +1225,11 @@ surviving packet identities, RTX and overwritten pressure notices.
 Retire the private pressure path when the upstream queue can release just
 the blocking range under both item and byte limits and report its evidence
 without extending later repair deadlines.
+
+## Verify negotiated H.264 output before closing
+
+The private SDP fixture submitted an IDR alone. Without SPS and PPS the
+payloader could fail caps negotiation after admission. Close sometimes
+won that race. Use the parameter sets from the Server recording regression
+and require the final marked IDR fragment before freeing the mode-1 session.
+The mode-0 refusals and all diagnostic checks remain in sdp_selection.
