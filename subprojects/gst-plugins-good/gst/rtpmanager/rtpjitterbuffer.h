@@ -157,6 +157,7 @@ struct _RTPJitterBufferItem {
   guint seqnum;
   guint count;
   guint rtptime;
+  guint32 ssrc; /* ITEM_TYPE_BUFFER only */
 
   GDestroyNotify free_data;
 };
@@ -189,7 +190,7 @@ gboolean              rtp_jitter_buffer_append_lost_event (RTPJitterBuffer * jbu
                                                            guint16 seqnum, guint lost_packets);
 gboolean              rtp_jitter_buffer_append_buffer     (RTPJitterBuffer * jbuf, GstBuffer * buf,
                                                            GstClockTime dts, GstClockTime pts,
-                                                           guint16 seqnum, guint rtptime,
+                                                           guint16 seqnum, guint rtptime, guint32 ssrc,
                                                            gboolean * duplicate, gint * percent);
 
 void                  rtp_jitter_buffer_disable_buffering (RTPJitterBuffer *jbuf, gboolean disabled);

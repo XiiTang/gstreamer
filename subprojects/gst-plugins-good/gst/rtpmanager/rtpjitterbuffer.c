@@ -1356,6 +1356,7 @@ rtp_jitter_buffer_append_lost_event (RTPJitterBuffer * jbuf, GstEvent * event,
  * @jbuf: an #RTPJitterBuffer
  * @buf: an #GstBuffer to insert
  * @seqnum: Sequence number
+ * @ssrc: source of this packet
  * @duplicate: TRUE when the packet inserted is a duplicate
  * @percent: the buffering percent after insertion
  *
@@ -1365,13 +1366,14 @@ rtp_jitter_buffer_append_lost_event (RTPJitterBuffer * jbuf, GstEvent * event,
  */
 gboolean
 rtp_jitter_buffer_append_buffer (RTPJitterBuffer * jbuf, GstBuffer * buf,
-    GstClockTime dts, GstClockTime pts, guint16 seqnum, guint rtptime,
+    GstClockTime dts, GstClockTime pts, guint16 seqnum, guint rtptime, guint32 ssrc,
     gboolean * duplicate, gint * percent)
 {
   RTPJitterBufferItem *item = rtp_jitter_buffer_alloc_item (buf,
       ITEM_TYPE_BUFFER, dts, pts, seqnum, 1, rtptime,
       (GDestroyNotify) gst_mini_object_unref);
   gboolean head;
+  item->ssrc = ssrc;
   gboolean inserted;
 
   inserted = rtp_jitter_buffer_insert (jbuf, item, &head, percent);

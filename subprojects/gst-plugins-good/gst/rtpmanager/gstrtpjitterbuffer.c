@@ -359,6 +359,8 @@ struct _GstRtpJitterBufferPrivate
 
   /* the last seqnum we pushed out */
   guint32 last_popped_seqnum;
+  gboolean have_previous_source;
+  guint32 previous_source;
   /* the next expected seqnum we push */
   guint32 next_seqnum;
   /* seqnum-base, if known */
@@ -1870,6 +1872,7 @@ gst_rtp_jitter_buffer_flush_stop (GstRtpJitterBuffer * jitterbuffer)
   priv->srcresult = GST_FLOW_OK;
   gst_segment_init (&priv->segment, GST_FORMAT_TIME);
   priv->last_popped_seqnum = -1;
+  priv->have_previous_source = FALSE;
   priv->last_out_time = GST_CLOCK_TIME_NONE;
   priv->next_seqnum = -1;
   priv->seqnum_base = -1;
@@ -3136,6 +3139,7 @@ gst_rtp_jitter_buffer_reset (GstRtpJitterBuffer * jitterbuffer,
   rtp_timer_queue_remove_all (priv->timers);
   priv->discont = TRUE;
   priv->last_popped_seqnum = -1;
+  priv->have_previous_source = FALSE;
   priv->last_sync_time = -1;
 
   if (priv->gap_packets.head) {
@@ -3264,8 +3268,18 @@ release_head_gap (GstRtpJitterBuffer * jitterbuffer)
   if (gap <= 0)
     return FALSE;
 
-  RtpPressure fact = { priv->last_ssrc, first, gap, priv->latency_ms,
-    rtp_jitter_buffer_num_packets (priv->jbuf), priv->jbuf->packet_bytes, 0, 0 };
+  /* The arrival that fills the queue may still be outside it. Only
+   * packets on either side of the missing range identify its source. */
+  RtpPressure fact = { .first = first, .missing = gap, .latency_ms = priv->latency_ms,
+    .queued = rtp_jitter_buffer_num_packets (priv->jbuf), .bytes = priv->jbuf->packet_bytes };
+  if (priv->have_previous_source) {
+    fact.have_previous = TRUE;
+    fact.previous = priv->previous_source;
+  }
+  if (item->type == ITEM_TYPE_BUFFER) {
+    fact.have_next = TRUE;
+    fact.next = item->ssrc;
+  }
   GstClockTime pts = GST_CLOCK_TIME_NONE;
   for (gint i = 0; i < gap; i++) {
     RtpTimer *timer = rtp_timer_queue_find (priv->timers, (guint16) (first + i));
@@ -3280,20 +3294,8 @@ release_head_gap (GstRtpJitterBuffer * jitterbuffer)
   insert_lost_event (jitterbuffer, first, gap, apply_offset (jitterbuffer, pts),
       priv->packet_spacing ? gap * priv->packet_spacing : GST_CLOCK_TIME_NONE, fact.retries);
   RtpPressureQueue *queue = g_object_get_data (G_OBJECT (jitterbuffer), "runtime-pressure");
-  if (queue) {
-    g_mutex_lock (&queue->lock);
-    guint n = G_N_ELEMENTS (queue->pending);
-    if (queue->count == n) {
-      queue->head = (queue->head + 1) % n;
-      queue->count--;
-      RtpPressure *next = &queue->pending[queue->head];
-      guint skipped = queue->pending[(queue->head + n - 1) % n].omitted;
-      next->omitted = skipped == G_MAXUINT ? skipped : skipped + 1;
-    }
-    queue->pending[(queue->head + queue->count++) % n] = fact;
-    g_mutex_unlock (&queue->lock);
-    queue->notify (queue->data);
-  }
+  if (queue)
+    rtp_pressure_push (queue, fact);
   return TRUE;
 }
 
@@ -3703,6 +3705,7 @@ gst_rtp_jitter_buffer_chain (GstPad * pad, GstObject * parent,
         old_item = rtp_jitter_buffer_pop (priv->jbuf, &percent);
         GST_DEBUG_OBJECT (jitterbuffer, "Queue full, dropping old packet %p",
             old_item);
+        priv->have_previous_source = FALSE;
         priv->next_seqnum = (old_item->seqnum + old_item->count) & 0xffff;
         if (priv->post_drop_messages) {
           drop_msg =
@@ -3755,7 +3758,7 @@ gst_rtp_jitter_buffer_chain (GstPad * pad, GstObject * parent,
    * any of those is valid in the buffer, so we know that if we estimated the
    * dts that both are unknown */
   head = rtp_jitter_buffer_append_buffer (priv->jbuf, buffer,
-      estimated_dts ? GST_CLOCK_TIME_NONE : dts, pts, seqnum, rtptime,
+      estimated_dts ? GST_CLOCK_TIME_NONE : dts, pts, seqnum, rtptime, ssrc,
       &duplicate, &percent);
 
   /* now insert the packet into the queue in sorted order. This function returns
@@ -4079,6 +4082,9 @@ pop_and_push_next (GstRtpJitterBuffer * jitterbuffer, guint seqnum)
   /* now we are ready to push the buffer. Save the seqnum and release the lock
    * so the other end can push stuff in the queue again. */
   if (seqnum != -1) {
+    priv->have_previous_source = type == ITEM_TYPE_BUFFER;
+    if (priv->have_previous_source)
+      priv->previous_source = item->ssrc;
     priv->last_popped_seqnum = seqnum;
     priv->next_seqnum = (seqnum + item->count) & 0xffff;
   }

@@ -1216,3 +1216,12 @@ Upstream omits an empty list. Preserve presence for Boundless server request
 events and replies. Other headers and nonempty feature parsing are unchanged.
 runtime/tests/rtsp_transport.c checks both directions. Retire when upstream
 distinguishes this field from absence.
+
+Pressure attribution uses the SSRCs of the last ordered packet and the
+queued packet beyond the hole. Either side can be unknown, and differing
+sources do not identify one sender. The held-output rtp_faststart fixture
+checks a later arrival from another source, a transition at the gap,
+surviving packet identities, RTX and overwritten pressure notices.
+Retire the private pressure path when the upstream queue can release just
+the blocking range under both item and byte limits and report its evidence
+without extending later repair deadlines.

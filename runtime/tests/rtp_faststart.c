@@ -155,11 +155,11 @@ before_playing (GstElement *pipeline)
 }
 
 static void
-write_sequence (GstRuntimeRtpSession *session, guint16 sequence)
+write_sequence (GstRuntimeRtpSession *session, guint16 sequence, guint8 source)
 {
   guint32 timestamp = 90u * sequence;
   guint8 packet[] = { 128, 96, sequence >> 8, sequence,
-    timestamp >> 24, timestamp >> 16, timestamp >> 8, timestamp, 0, 0, 0, 8, 1 };
+    timestamp >> 24, timestamp >> 16, timestamp >> 8, timestamp, 0, 0, 0, source, 1 };
   g_assert_cmpint (gst_runtime_rtp_session_write (session, 1, packet, sizeof (packet)), ==, 0);
 }
 
@@ -197,7 +197,7 @@ reported_loss (GstElement *jitter)
 /* One real gap was scheduled before the 4,096-item packet queue filled.
  * The attempted next packet can only make progress after downstream drains. */
 static void
-loss_while_full (const GstRuntimeRtpSettings *settings)
+loss_while_full (const GstRuntimeRtpSettings *settings, guint8 after)
 {
   Startup state = { .pressure = TRUE };
   startup = &state;
@@ -210,7 +210,7 @@ loss_while_full (const GstRuntimeRtpSettings *settings)
   test_before_playing = NULL;
   gint64 deadline = g_get_monotonic_time () + STALL_US;
 
-  write_sequence (session, 1);
+  write_sequence (session, 1, 8);
   g_mutex_lock (&state.lock);
   while (!state.held_buffer)
     g_assert_true (g_cond_wait_until (&state.changed, &state.lock, deadline));
@@ -218,14 +218,16 @@ loss_while_full (const GstRuntimeRtpSettings *settings)
 
   enum { queued = 4096, last = queued + 3 };
   for (guint seq = 3; seq < last; seq++)
-    write_sequence (session, seq);
+    write_sequence (session, seq, after);
   g_mutex_lock (&state.lock);
   while (state.completed != queued + 1)
     g_assert_true (g_cond_wait_until (&state.changed, &state.lock, deadline));
   g_mutex_unlock (&state.lock);
   g_assert_cmpuint (reported_loss (state.jitter), ==, 0);
 
-  write_sequence (session, last);
+  /* The pressure-triggering arrival belongs to a different source. */
+  guint8 trigger = settings->rtx ? 8 : 9;
+  write_sequence (session, last, trigger);
   g_mutex_lock (&state.lock);
   while (state.entered != queued + 2)
     g_assert_true (g_cond_wait_until (&state.changed, &state.lock, deadline));
@@ -239,6 +241,9 @@ loss_while_full (const GstRuntimeRtpSettings *settings)
   g_assert_cmpuint (reported_loss (state.jitter), ==, 1);
   RtpPressure pressure;
   g_assert_true (gst_runtime_rtp_session_pressure (session, &pressure));
+  g_assert_true (pressure.have_previous && pressure.have_next);
+  g_assert_cmpuint (pressure.previous, ==, 8);
+  g_assert_cmpuint (pressure.next, ==, after);
   g_assert_cmpuint (pressure.first, ==, 2);
   g_assert_cmpuint (pressure.missing, ==, 1);
   g_assert_cmpuint (pressure.queued, ==, queued);
@@ -255,8 +260,18 @@ loss_while_full (const GstRuntimeRtpSettings *settings)
     guint8 bytes[64];
     gsize length = read_packet (session, &state, deadline, bytes, sizeof (bytes));
     g_assert_cmpuint (length, ==, 13);
+    g_assert_cmpuint (bytes[11], ==, expected == 1 ? 8 : expected == last ? trigger : after);
     g_assert_cmpuint (((guint)bytes[2] << 8) | bytes[3], ==, expected);
   }
+  /* Exercise the same enqueue and read operations with a stalled observer. */
+  for (guint i = 0; i < 37; i++)
+    rtp_pressure_push (&session->pressure, (RtpPressure) { .first = i });
+  for (guint i = 5; i < 37; i++) {
+    g_assert_true (gst_runtime_rtp_session_pressure (session, &pressure));
+    g_assert_cmpuint (pressure.first, ==, i);
+    g_assert_cmpuint (pressure.omitted, ==, i == 5 ? 5 : 0);
+  }
+  g_assert_false (gst_runtime_rtp_session_pressure (session, &pressure));
   gst_runtime_rtp_session_free (session);
   test_sink_assert_none (&facts);
   g_assert_true (state.lost_event);
@@ -311,7 +326,8 @@ main (void)
   g_cond_clear (&state.changed);
   g_mutex_clear (&state.lock);
   g_print ("PASS: exact A before any C after forced serialized startup\n");
-  loss_while_full (&settings);
+  loss_while_full (&settings, 8);
+  loss_while_full (&settings, 9);
   GstRuntimeRtxSettings rtx = { .payload_type = 97, .ssrc = 70, .peer_ssrc = 8,
     .peer_rtx_ssrc = 80, .cache_packets = 32, .cache_time_ms = 1000 };
   settings.rtx = &rtx;
@@ -319,6 +335,6 @@ main (void)
   settings.feedback = 1;
   settings.reports = TRUE;
   settings.rtcp_min_interval = 100 * GST_MSECOND;
-  loss_while_full (&settings);
+  loss_while_full (&settings, 8);
   return 0;
 }

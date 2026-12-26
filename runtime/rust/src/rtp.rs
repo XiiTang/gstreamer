@@ -405,7 +405,10 @@ pub struct FrameTimeline(std::sync::Mutex<Option<u64>>);
 #[derive(Default, Debug)]
 #[repr(C)]
 pub struct Pressure {
-    pub ssrc: u32,
+    pub previous: u32,
+    pub next: u32,
+    pub have_previous: u32,
+    pub have_next: u32,
     pub first: u32,
     pub missing: u32,
     pub latency_ms: u32,
