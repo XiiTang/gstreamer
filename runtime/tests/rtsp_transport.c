@@ -666,7 +666,7 @@ incremental_duplex_write (void)
 }
 
 static void
-invalid_session_timeout (GstRTSPVersion version, const gchar *value)
+invalid_setup_reply (GstRTSPVersion version, const gchar *value, const gchar *suffix)
 {
   int pair[2];
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
@@ -690,8 +690,8 @@ invalid_session_timeout (GstRTSPVersion version, const gchar *value)
   g_assert_cmpint (read (pair[1], wire, sizeof (wire)), >, 0);
   gchar *reply
       = g_strdup_printf ("RTSP/%s 200 OK\r\nCSeq: 1\r\nSession: retained-session;%s\r\nTransport: "
-                         "RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n",
-                         version == GST_RTSP_VERSION_2_0 ? "2.0" : "1.0", value);
+                         "RTP/AVP/TCP;unicast;interleaved=0-1%s\r\n\r\n",
+                         version == GST_RTSP_VERSION_2_0 ? "2.0" : "1.0", value, suffix);
   g_assert_cmpint (write (pair[1], reply, strlen (reply)), ==, strlen (reply));
   g_assert_cmpint (gst_rtsp_runtime_client_receive (client, &response, 1000000), ==,
                    GST_RTSP_EPARSE);
@@ -731,8 +731,15 @@ main (int argc, char **argv)
   };
   for (guint i = 0; i < G_N_ELEMENTS (invalid); i++)
     {
-      invalid_session_timeout (GST_RTSP_VERSION_1_0, invalid[i]);
-      invalid_session_timeout (GST_RTSP_VERSION_2_0, invalid[i]);
+      invalid_setup_reply (GST_RTSP_VERSION_1_0, invalid[i], "");
+      invalid_setup_reply (GST_RTSP_VERSION_2_0, invalid[i], "");
+    }
+  const gchar *bad_transport[] = { ";ssrc", ";ssrc=00000016;SSRC", ";x-vendor=1;mode",
+                                   ";rtcp-mux=1", ";client_port", ";append=1", ";unicast=1" };
+  for (guint i = 0; i < G_N_ELEMENTS (bad_transport); i++)
+    {
+      invalid_setup_reply (GST_RTSP_VERSION_1_0, "timeout=60", bad_transport[i]);
+      invalid_setup_reply (GST_RTSP_VERSION_2_0, "timeout=60", bad_transport[i]);
     }
   g_print ("PASS RTSP 1.0/2.0: supplied protected stream, exact negative response and binary "
            "frame, partial-body cancel, strict lengths, no extra requests\n");

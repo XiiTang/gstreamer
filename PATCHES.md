@@ -1109,6 +1109,12 @@ transport to bind and authorize media. The explicit_state exchanges in
 runtime/tests/rtsp_transport.c exercise both versions and continue
 through the next SETUP. versioned_transport covers invalid offers.
 
+Match by parameter name before checking for a value. Stock parsing can
+ignore a bare ssrc as unknown. The private reply path must not discard a
+known source or mode constraint as an extension. invalid_setup_reply
+checks both versions refuse malformed flags and valued parameters,
+including duplicates and names after an extension, before installation.
+
 ## JPEG admission for Boundless frame sends
 
 Stock rtpjpegpay skips Huffman definitions and posts warnings for

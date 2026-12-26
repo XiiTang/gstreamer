@@ -144,11 +144,11 @@ static const RTSPLTransMap ltrans[] = {
   {NULL, GST_RTSP_LOWER_TRANS_UNKNOWN}
 };
 
-#define RTSP_TRANSPORT_PARAMETER_IS_UNIQUE(param) \
-G_STMT_START {                                    \
-  if ((transport_params & (param)) != 0)          \
-    goto invalid_transport;                       \
-  transport_params |= (param);                    \
+#define CHECK_PARAMETER(param, needs_value)                                 \
+G_STMT_START {                                                              \
+  if ((arg != NULL) != (needs_value) || (transport_params & (param)) != 0)  \
+    goto invalid_transport;                                                 \
+  transport_params |= (param);                                              \
 } G_STMT_END
 
 /**
@@ -577,80 +577,86 @@ gst_rtsp_transport_parse (const gchar * str, GstRTSPTransport * transport)
 
   i = 1;
   while (split[i]) {
-    if (strcmp (split[i], "multicast") == 0) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_DELIVERY);
+    /* A known name with the wrong shape is never a vendor extension. */
+    gchar *key = split[i];
+    gchar *arg = strchr (key, '=');
+    if (arg)
+      *arg++ = '\0';
+
+    if (strcmp (key, "multicast") == 0) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_DELIVERY, FALSE);
       if (transport->lower_transport == GST_RTSP_LOWER_TRANS_TCP)
         goto invalid_transport;
       transport->lower_transport = GST_RTSP_LOWER_TRANS_UDP_MCAST;
-    } else if (strcmp (split[i], "unicast") == 0) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_DELIVERY);
+    } else if (strcmp (key, "unicast") == 0) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_DELIVERY, FALSE);
       if (transport->lower_transport == GST_RTSP_LOWER_TRANS_UDP_MCAST)
         transport->lower_transport = GST_RTSP_LOWER_TRANS_UDP;
-    } else if (g_str_has_prefix (split[i], "destination=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_DESTINATION);
-      transport->destination = g_strdup (split[i] + 12);
-    } else if (g_str_has_prefix (split[i], "source=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_SOURCE);
-      transport->source = g_strdup (split[i] + 7);
-    } else if (g_str_has_prefix (split[i], "layers=")) {
+    } else if (!strcmp (key, "destination")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_DESTINATION, TRUE);
+      transport->destination = g_strdup (arg);
+    } else if (!strcmp (key, "source")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_SOURCE, TRUE);
+      transport->source = g_strdup (arg);
+    } else if (!strcmp (key, "layers")) {
       guint64 layers;
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_LAYERS);
-      if (!g_ascii_string_to_unsigned (split[i] + 7, 10, 0, G_MAXUINT, &layers,
+      CHECK_PARAMETER (RTSP_TRANSPORT_LAYERS, TRUE);
+      if (!g_ascii_string_to_unsigned (arg, 10, 0, G_MAXUINT, &layers,
               NULL))
         goto invalid_transport;
       transport->layers = layers;
-    } else if (g_str_has_prefix (split[i], "mode=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_MODE);
-      parse_mode (transport, split[i] + 5);
+    } else if (!strcmp (key, "mode")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_MODE, TRUE);
+      parse_mode (transport, arg);
       if (!transport->mode_play && !transport->mode_record)
         goto invalid_transport;
-    } else if (strcmp (split[i], "append") == 0) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_APPEND);
+    } else if (strcmp (key, "append") == 0) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_APPEND, FALSE);
       transport->append = TRUE;
-    } else if (g_str_has_prefix (split[i], "interleaved=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_INTERLEAVED);
-      if (!parse_range (split[i] + 12, &transport->interleaved) ||
+    } else if (!strcmp (key, "interleaved")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_INTERLEAVED, TRUE);
+      if (!parse_range (arg, &transport->interleaved) ||
           !IS_VALID_INTERLEAVE_RANGE (transport->interleaved))
         goto invalid_transport;
-    } else if (g_str_has_prefix (split[i], "ttl=")) {
+    } else if (!strcmp (key, "ttl")) {
       guint64 ttl;
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_TTL);
-      if (!g_ascii_string_to_unsigned (split[i] + 4, 10, 0, 255, &ttl, NULL))
+      CHECK_PARAMETER (RTSP_TRANSPORT_TTL, TRUE);
+      if (!g_ascii_string_to_unsigned (arg, 10, 0, 255, &ttl, NULL))
         goto invalid_transport;
       transport->ttl = ttl;
-    } else if (g_str_has_prefix (split[i], "port=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_PORT);
-      if (!parse_range (split[i] + 5, &transport->port) ||
+    } else if (!strcmp (key, "port")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_PORT, TRUE);
+      if (!parse_range (arg, &transport->port) ||
           !IS_VALID_PORT_RANGE (transport->port))
         goto invalid_transport;
-    } else if (g_str_has_prefix (split[i], "client_port=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_CLIENT_PORT);
-      if (!parse_range (split[i] + 12, &transport->client_port) ||
+    } else if (!strcmp (key, "client_port")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_CLIENT_PORT, TRUE);
+      if (!parse_range (arg, &transport->client_port) ||
           !IS_VALID_PORT_RANGE (transport->client_port))
         goto invalid_transport;
-    } else if (g_str_has_prefix (split[i], "server_port=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_SERVER_PORT);
-      if (!parse_range (split[i] + 12, &transport->server_port) ||
+    } else if (!strcmp (key, "server_port")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_SERVER_PORT, TRUE);
+      if (!parse_range (arg, &transport->server_port) ||
           !IS_VALID_PORT_RANGE (transport->server_port))
         goto invalid_transport;
-    } else if (g_str_has_prefix (split[i], "dest_addr=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_DEST_ADDR);
-      if (!parse_addresses (split[i] + 10, transport->dest_addr, &transport->dest_addr_count))
+    } else if (!strcmp (key, "dest_addr")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_DEST_ADDR, TRUE);
+      if (!parse_addresses (arg, transport->dest_addr, &transport->dest_addr_count))
         goto invalid_transport;
-    } else if (g_str_has_prefix (split[i], "src_addr=")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_SRC_ADDR);
-      if (!parse_addresses (split[i] + 9, transport->src_addr, &transport->src_addr_count))
+    } else if (!strcmp (key, "src_addr")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_SRC_ADDR, TRUE);
+      if (!parse_addresses (arg, transport->src_addr, &transport->src_addr_count))
         goto invalid_transport;
-    } else if (!strcmp (split[i], "rtcp-mux")) {
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_RTCP_MUX);
+    } else if (!strcmp (key, "rtcp-mux")) {
+      CHECK_PARAMETER (RTSP_TRANSPORT_RTCP_MUX, FALSE);
       transport->rtcp_mux = TRUE;
-    } else if (g_str_has_prefix (split[i], "ssrc=")) {
+    } else if (!strcmp (key, "ssrc")) {
       guint64 ssrc;
-      RTSP_TRANSPORT_PARAMETER_IS_UNIQUE (RTSP_TRANSPORT_SSRC);
+      CHECK_PARAMETER (RTSP_TRANSPORT_SSRC, TRUE);
       /* g_strsplit() returns no element at all for an empty string */
-      if (split[i][5] == '\0')
+      if (*arg == '\0')
         goto invalid_transport;
-      gchar **values = g_strsplit (split[i] + 5, "/", 0);
+      gchar **values = g_strsplit (arg, "/", 0);
       transport->ssrcs = g_array_new (FALSE, FALSE, sizeof (guint32));
       for (guint v = 0; values[v]; v++) {
         if (!g_ascii_string_to_unsigned (values[v], 16, 0, G_MAXUINT, &ssrc, NULL)) {
@@ -666,10 +672,8 @@ gst_rtsp_transport_parse (const gchar * str, GstRTSPTransport * transport)
     } else {
       /* A quoted extension containing a semicolon cannot be safely
        * interpreted as separate parameters by this parser. */
-      const gchar *key = split[i];
-      gsize length = strcspn (key, "=");
-      if ((*key && !length) || strcspn (key, " \t") < length ||
-          strchr (key, '"') || strchr (key, ','))
+      if ((arg && !*key) || strpbrk (key, " \t") ||
+          strpbrk (key, "\",") || (arg && strpbrk (arg, "\",")))
         goto invalid_transport;
       transport->runtime_unknown_parameter = TRUE;
     }
