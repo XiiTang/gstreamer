@@ -1256,3 +1256,24 @@ The Server keepalive timeout test must observe the peer reading the probe
 before it expires that deadline. Share the existing native test clock
 under test-support for keepalive_timeout_retains_track_state. Default
 builds still use Instant and keep the original scheduling and expiry rules.
+
+## Bound pending retransmissions and preserve periodic reports
+
+Direct RTP and RTSP use the same native feedback and report engine.
+
+- Upstream rtprtxsend never reports its delivery queue full. Count actual
+  buffer sizes and apply backpressure on the next push at 32 visible items
+  or 2 MiB. This queue holds requested retransmissions separately from the
+  original packet cache. The RTCP input can wait for downstream space.
+  Session stop flushes the sender before joining the pipeline.
+  rtp_feedback exercises repair and stop with unread output under repeated
+  NACK input. It does not measure the byte threshold separately.
+- Upstream rtp_session_next_timeout chooses a pending early time even
+  when the regular check comes first. is_rtcp_time labels a report early
+  whenever an early time exists. Use the earlier deadline and label it
+  early only if it precedes the regular one. Otherwise repeated requests
+  can starve full report blocks. rtp_session checks reception reports with
+  repeated early requests and again in periodic mode without requests.
+
+Recheck each difference against upstream on upgrade. These changes keep
+native cancellation, packet ownership and report interval calculation.
