@@ -937,6 +937,19 @@ gst_rtp_jpeg_pay_handle_buffer (GstRTPBasePayload * basepayload,
   }
 
   if (!pay) {
+    /* RFC 2435 sends just one chroma table. Distinct selectors can
+     * still describe identical coefficients at the same precision. */
+    if (info[2].qt != info[1].qt) {
+      guint8 coefficients[128];
+      const RtpQuantTable *cb = &tables[info[1].qt];
+      if (info[2].qt >= G_N_ELEMENTS (tables))
+        goto refused;
+      const RtpQuantTable *cr = &tables[info[2].qt];
+      if (cr->size != cb->size ||
+          gst_buffer_extract (buffer, cb->offset, coefficients, cb->size) != cb->size ||
+          gst_buffer_memcmp (buffer, cr->offset, coefficients, cb->size) != 0)
+        goto refused;
+    }
     gst_buffer_memory_unmap (&memory);
     return GST_FLOW_OK;
   }

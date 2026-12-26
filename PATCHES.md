@@ -1128,6 +1128,12 @@ flow code. Normal streaming keeps its warning and error paths. This
 checks RTP representability of the header, not the entropy-coded image.
 The payload test offers optimized JPEG and then standard JPEG to the
 same sender. Boundless's JPEG MTU test covers sampling and table errors.
+Stock rtpjpegpay transmits the first two tables and assumes the third
+component can use the second. A different Cr table would change decoded
+colour. At private admission compare precision and coefficients when
+the selectors differ. The jpeg_rejection test covers identical contents
+under different IDs, missing and different Cr tables and a valid next
+frame. Stock streaming and warning handling are unchanged.
 Reassess when a released payloader exposes synchronous header validation.
 
 ## Inbound SRTP validation

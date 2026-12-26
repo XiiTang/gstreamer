@@ -279,6 +279,27 @@ jpeg_rejection (const gchar *directory)
   g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, (guint8 *)data, length, 0,
                                                           GST_CLOCK_TIME_NONE),
                    ==, GST_FLOW_CUSTOM_ERROR_1);
+  /* Three 8-bit tables and a scan using different Cb and Cr selectors. */
+  guint8 jpeg[6 + 3 * 65 + 19 + 14 + 3] = { 0xff, 0xd8, 0xff, 0xdb, 0, 197 };
+  for (guint i = 0; i < 3; i++)
+    {
+      jpeg[6 + i * 65] = i;
+      memset (&jpeg[7 + i * 65], 1, 64);
+    }
+  guint8 tail[] = { 0xff, 0xc0, 0, 17, 8, 0, 64, 0, 64, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 2,
+                    0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0, 1, 0xff, 0xd9 };
+  memcpy (jpeg + 6 + 3 * 65, tail, sizeof (tail));
+  GstBuffer *same = gst_buffer_new_memdup (jpeg, sizeof (jpeg));
+  g_assert_true (gst_runtime_jpeg_validate (same));
+  gst_buffer_unref (same);
+  jpeg[6 + 3 * 65 - 1] = 2;
+  g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, jpeg, sizeof (jpeg), 0,
+                                                            GST_CLOCK_TIME_NONE),
+                   ==, GST_FLOW_CUSTOM_ERROR_1);
+  jpeg[6 + 3 * 65 + 18] = 3;
+  g_assert_cmpint (gst_runtime_rtp_session_try_write_frame (send, jpeg, sizeof (jpeg), 0,
+                                                            GST_CLOCK_TIME_NONE),
+                   ==, GST_FLOW_CUSTOM_ERROR_1);
   g_free (path);
   g_free (data);
   path = g_build_filename (directory, "jpeg", NULL);
