@@ -65,8 +65,10 @@ plain Git query refuses the checkout and the build succeeds (Boundless #2586).
 ## Share Digest response handling with HTTP
 
 The private RTSP client in runtime/rust/src/rtsp/authentication.rs uses
-http-auth 9bfe5ab7 for the same algorithm spelling and proof rules as
-Boundless HTTP. Stock GStreamer has no such adapter. Mixed-case names
+http-auth c11b9b39 for the same charset, algorithm and proof rules as
+Boundless HTTP. Absent a charset, the encoder accepts the supplied UTF-8
+bytes once. Explicit UTF-8 still selects NFC. The binary proof test below
+checks a non-ASCII password without a charset on a real RTSP exchange. Stock GStreamer has no such adapter. Mixed-case names
 select the same algorithm. A nextnonce alone after a qop request leaves
 the reply unproven and the current nonce in use. A partial or incorrect
 proof still fails. No retry, timeout, cancellation or close policy changes.
@@ -80,7 +82,7 @@ use http-auth.
 
 ## Preserve Digest counts on retry discard
 
-http-auth 9bfe5ab7 counts an answer when generated. The private RTSP
+http-auth c11b9b39 counts an answer when generated. The private RTSP
 client can still discard it before admission in Boundless
 src/protocols/rtsp/worker.rs. Re-adopt the same challenge on discard or
 unsent serialization refusal so the first transmitted answer uses count

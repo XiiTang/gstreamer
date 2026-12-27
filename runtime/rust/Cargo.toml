@@ -21,7 +21,7 @@ serde_json = "1.0"
 sha2 = "0.10"
 
 [dependencies]
-http-auth = { git = "https://github.com/XiiTang/http-auth", rev = "9bfe5ab7903d902e2e9f059e710d5ef3eabbc8e8" }
+http-auth = { git = "https://github.com/XiiTang/http-auth", rev = "c11b9b3981067ed4db17e926352ca6a9a8fc3333" }
 zeroize = "1.8"
 
 [dev-dependencies]
