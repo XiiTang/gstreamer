@@ -723,8 +723,9 @@ through its challenge answer; nonce state stays with the authentication owner.
 No callback is invoked for the answer. Boundless configures authentication in
 `src/protocols/rtsp/mod.rs` and supplies maintenance material in `worker.rs`.
 The Basic and Digest cases in `runtime/rust/tests/rtsp.rs` use that callback.
-`keepalives_answer_with_the_connections_digest_session` supplies two fresh
-keepalives and checks that answering the 401 needs no third preparation.
+`keepalives_answer_with_the_connections_digest_session` allows one ordinary
+acquisition for SETUP and checks two keepalive preparations. Neither 401
+answer can acquire a fresh credential in either RTSP version.
 
 On macOS arm64, the regression fixture using db8bcea522's existing fixed-source
 constructor fails (exit 101): the next request carries `Basic first` after the

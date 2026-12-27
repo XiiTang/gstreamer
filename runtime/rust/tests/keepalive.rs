@@ -227,8 +227,19 @@ fn keepalives_answer_with_the_connections_digest_session() {
             username: Zeroizing::new("user".into()),
             password: Zeroizing::new("frozen-password".into()),
         };
+        // Only SETUP acquires an ordinary credential. Its challenge and the
+        // keepalive challenge must each use their own saved exchange.
+        let mut setup = Some(digest());
         native
-            .configure_authentication_callback(Box::new(move || Ok(digest())), false, false)
+            .configure_authentication_callback(
+                Box::new(move || {
+                    Ok(setup
+                        .take()
+                        .expect("second ordinary credential acquisition"))
+                }),
+                false,
+                false,
+            )
             .unwrap();
         let mut prepared = 0;
         native
