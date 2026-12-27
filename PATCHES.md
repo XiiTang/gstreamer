@@ -727,6 +727,11 @@ The Basic and Digest cases in `runtime/rust/tests/rtsp.rs` use that callback.
 acquisition for SETUP and checks two keepalive preparations. Neither 401
 answer can acquire a fresh credential in either RTSP version.
 
+The private `DueAnswer` alias keeps `take_due` within strict Clippy's type
+complexity limit (Boundless #3828). The request, CSeq and challenge fields
+stay in the same order. `a_401_answered_while_data_is_written_keeps_the_cseq_it_named`
+checks the handoff when the writer is occupied.
+
 On macOS arm64, the regression fixture using db8bcea522's existing fixed-source
 constructor fails (exit 101): the next request carries `Basic first` after the
 issuing value changes to `Basic second`. The callback fixture

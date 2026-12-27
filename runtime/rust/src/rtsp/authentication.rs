@@ -58,6 +58,10 @@ pub(super) struct Authorized {
     headers: Vec<(String, Zeroizing<String>)>,
     kept: Option<(Sent, Option<ServerProof>)>,
 }
+
+/// A Digest answer, its reserved CSeq and the challenge fields for restoring the nonce.
+type DueAnswer = (Authorized, u32, Vec<String>);
+
 impl Authorized {
     pub(super) fn headers(&self) -> Vec<(&str, &str)> {
         self.headers
@@ -273,7 +277,7 @@ impl Authentication {
         proven.map(drop).map_err(|_| Error::AUTHENTICATION)
     }
     /// The request due again, answered now, and the CSeq it must be sent as.
-    pub(super) fn take_due(&mut self) -> Option<Result<(Authorized, u32, Vec<String>), Error>> {
+    pub(super) fn take_due(&mut self) -> Option<Result<DueAnswer, Error>> {
         let (sent, sequence, challenges) = self.due.take()?;
         Some(
             self.digest(sent)
