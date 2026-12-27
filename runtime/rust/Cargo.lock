@@ -93,7 +93,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 [[package]]
 name = "http-auth"
 version = "0.1.10"
-source = "git+https://github.com/XiiTang/http-auth?rev=73ddc424dafdd1a9625c4b20cc7afe204a0bd0cf#73ddc424dafdd1a9625c4b20cc7afe204a0bd0cf"
+source = "git+https://github.com/XiiTang/http-auth?rev=9bfe5ab7903d902e2e9f059e710d5ef3eabbc8e8#9bfe5ab7903d902e2e9f059e710d5ef3eabbc8e8"
 dependencies = [
  "base64",
  "digest",

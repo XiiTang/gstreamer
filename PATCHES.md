@@ -62,9 +62,25 @@ To exercise this, build boundless-media under two Windows identities sharing
 one Cargo home with separate build outputs. Confirm the second identity's
 plain Git query refuses the checkout and the build succeeds (Boundless #2586).
 
+## Share Digest response handling with HTTP
+
+The private RTSP client in runtime/rust/src/rtsp/authentication.rs uses
+http-auth 9bfe5ab7 for the same algorithm spelling and proof rules as
+Boundless HTTP. Stock GStreamer has no such adapter. Mixed-case names
+select the same algorithm. A nextnonce alone after a qop request leaves
+the reply unproven and the current nonce in use. A partial or incorrect
+proof still fails. No retry, timeout, cancellation or close policy changes.
+
+Check a_digest_proof_that_does_not_verify_fails_the_connection,
+digest_info_without_qop_proves_nothing_and_its_lines_are_one_list,
+keepalives_answer_with_the_connections_digest_session and Boundless
+rtsp_digest_answers_a_challenge_from_frozen_access_and_checks_binary_proofs
+in src/protocols/rtsp/tests.rs. Keep the pin aligned while both clients
+use http-auth.
+
 ## Preserve Digest counts on retry discard
 
-http-auth 73ddc424 counts an answer when generated. The private RTSP
+http-auth 9bfe5ab7 counts an answer when generated. The private RTSP
 client can still discard it before admission in Boundless
 src/protocols/rtsp/worker.rs. Re-adopt the same challenge on discard or
 unsent serialization refusal so the first transmitted answer uses count
