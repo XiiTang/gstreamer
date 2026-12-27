@@ -234,8 +234,7 @@ main (int argc, char **argv)
   stop_under_pressure (a, 0, rtp, sizeof (rtp));
   gst_runtime_rtp_session_free (a);
   test_sink_assert_none (&as);
-  /* End input before reading. A packet can already be ready for
-   * playout. The output must drain in order before it reports EOS. */
+  /* Pull all three packets in order under ordinary jitterbuffer playout. */
   GstRuntimeRtpSettings ordered = { 8, 96, 90000, 0, 10 * GST_MSECOND, FALSE, 0 };
   ordered.reorder = TRUE;
   ordered.latency_ms = 500;
@@ -250,23 +249,12 @@ main (int argc, char **argv)
       original[3] = 10 + i;
       g_assert_cmpint (gst_runtime_rtp_session_write (o, 1, original, sizeof (original)), ==, 0);
     }
-  g_assert_false (gst_runtime_rtp_session_output_ended (o, 1));
-  g_assert_cmpint (gst_runtime_rtp_session_end_input (o, 1), ==, 0);
   for (int i = 0; i < 3; i++)
     {
-      g_assert_false (gst_runtime_rtp_session_output_ended (o, 1));
       g_assert_cmpint (
           gst_runtime_rtp_session_read (o, 1, buffer, sizeof (buffer), &length, 5 * GST_SECOND), ==,
           0);
       g_assert_cmpuint (buffer[3], ==, 10 + i);
-    }
-  gint64 drained = g_get_monotonic_time ();
-  while (!gst_runtime_rtp_session_output_ended (o, 1))
-    {
-      g_assert_cmpint (g_get_monotonic_time () - drained, <, 5000000);
-      g_assert_cmpint (
-          gst_runtime_rtp_session_read (o, 1, buffer, sizeof (buffer), &length, 10 * GST_MSECOND),
-          ==, 1);
     }
   gst_runtime_rtp_session_free (o);
   test_sink_assert_none (&os);
@@ -298,7 +286,7 @@ main (int argc, char **argv)
   gst_runtime_rtp_session_free (c);
   test_sink_assert_none (&cs);
   g_print ("RTP session: raw fields/rollover, native RR/stats, declared reports, full queue stop, "
-           "end of input drains, trimmed reporter RR retired "
+           "ordered playout, trimmed reporter RR retired "
            "passed\n");
   return 0;
 }

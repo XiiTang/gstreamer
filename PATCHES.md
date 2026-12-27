@@ -572,7 +572,7 @@ their state owned by an Execution, on connections and keys Boundless supplies.
 | [RTSP authentication](runtime/README.md#rtsp-authentication-2026-10-06) | A connection's credential authenticates every request through http-auth, a 401 answered once. The runtime follows Boundless's http-auth pin, whose Digest `uri` alone admits obs-text, so a raw non-ASCII request URI is answered as sent | `runtime/rust/tests/rtsp.rs` and `keepalive.rs` |
 | [Track state after the connection ends](runtime/README.md#track-state-after-the-connection-ends-2026-10-14) | A track keeps the state its last response confirmed; only the client becomes unusable | `runtime/rust/tests/rtsp.rs` `a_track_keeps_its_confirmed_state_when_its_connection_ends`; `runtime/tests/rtsp_transport.c` |
 | [A reply whose proof fails changes no track](runtime/README.md#a-reply-whose-proof-fails-changes-no-track-2026-10-15) | A Digest request's final response changes a track only once its proof is accepted | `runtime/rust/tests/rtsp.rs` `a_reply_whose_digest_proof_fails_changes_no_track` |
-| [RTP session end of input](#rtp-session-end-of-input-boundless-453) | Explicit `end_input` lets a reader drain buffered packets and observe EOS. Boundless skips this drain on receive failure. | `runtime/tests/rtp_session.c` checks the drain in `runtime/tests/full_native.py`. Boundless `rtp::tests::failed_relay_drops_native_packets_but_keeps_accepted_events` covers failure separately. |
+| RTP playout and readiness | Boundless pulls available packets. On receive failure it can discard packets still in native storage after reporting accepted events. | `runtime/tests/rtp_session.c` reads three packets with reordering enabled through normal playout. Only `runtime/tests/rtp_wake.c` injects EOS directly to check appsink readiness. Boundless covers receive failure in `rtp::tests::failed_relay_drops_native_packets_but_keeps_accepted_events`. |
 | Rename project integration to Boundless | The runtime crate and build name the project | Builds |
 | [RTSP body allocation failure](#rtsp-body-allocation-failure-boundless-batch-d-f7) | A runtime reader answers a body within its limits that cannot be allocated as `GST_RTSP_RUNTIME_HOST_MEMORY`, so it is told from a message past the limits (`GST_RTSP_ENOMEM`) | `runtime/tests/rtsp_transport.c` `limits_and_memory` |
 
@@ -840,40 +840,6 @@ On macOS arm64, from this patch's private static build: `dtls_timeout` exits
 0 (both fence arms and the cap case) and `dtls_interop` exits 0; the Rust DTLS
 tests (4) and strict library/test Clippy pass. These are native-owner checks;
 Boundless's media close and establishment results are its own tests.
-
-## RTP session end of input (Boundless #453)
-
-When a Runtime's receive socket fails, the packets it already wrote into the
-session's inbound port may still be inside native: queued in appsrc, in
-`rtpsession`, or held by the jitterbuffer for its latency. Boundless reports
-receive failure after events already accepted for delivery. It can discard
-packets still in native storage. Explicit end of input lets a caller drain the
-port and detect the last output sample.
-
-`gst_runtime_rtp_session_end_input(session, port)` (Rust
-`rtp::Session::end_input`) calls `gst_app_src_end_of_stream` on that input
-port's appsrc under the port's writer lock;
-`gst_runtime_rtp_session_output_ended(session, port)` (Rust
-`rtp::Session::output_ended`) returns `gst_app_sink_is_eos` for that output
-port. Both are thin uses of upstream behaviour, with no change to any element:
-appsrc queues EOS behind the buffers it already accepted
-(`gstappsrc.c`, `gst_app_src_end_of_stream`); `rtpsession` forwards EOS on
-`recv_rtp_src` after the buffers before it (`gstrtpsession.c`,
-`gst_rtp_session_event_recv_rtp_sink`); the jitterbuffer queues EOS as an item
-after the packets it holds, stops buffering, keeps pushing across gaps once EOS
-is set and sends EOS only when its queue is empty (`gstrtpjitterbuffer.c`,
-`queue_event` and `handle_next_buffer`); and appsink reports EOS only once EOS
-has arrived and every queued sample was pulled (`gstappsink.c`,
-`gst_app_sink_is_eos`). A packet the jitterbuffer has not yet released for its
-first deadline still waits for that deadline. Callers using explicit end of
-input must allow for that delay.
-
-`runtime/tests/rtp_session.c` writes three packets into an inbound port with
-reordering on (latency 500 ms), ends input before reading and checks that
-output ends only after the three packets are read in order.
-With `end_input` reduced to a no-op the test fails (exit 134: the output never
-ends within 5 s); with the patch it passes (exit 0) in
-`runtime/tests/full_native.py` on macOS arm64.
 
 ## RTSP body allocation failure (Boundless batch D, F7)
 

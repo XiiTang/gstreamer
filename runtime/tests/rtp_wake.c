@@ -53,7 +53,8 @@ static void samples_and_eos (void)
   g_assert_nonnull (s);
   for (guint i = 0; i < 4; i++)
     g_assert_cmpint (gst_runtime_rtp_session_try_write (s, 0, packet, sizeof (packet)), ==, 0);
-  g_assert_cmpint (gst_runtime_rtp_session_end_input (s, 0), ==, 0);
+  /* This fixture owns the only writer and can inject EOS directly. */
+  g_assert_cmpint (gst_app_src_end_of_stream (GST_APP_SRC (s->source[0])), ==, GST_FLOW_OK);
   guint count = 0;
   while (TRUE) {
     /* Predicate before wait, with a generation that stores earlier wakes. */
@@ -65,7 +66,7 @@ static void samples_and_eos (void)
       gst_runtime_payload_frame_free (frame); count++; continue;
     }
     g_assert_cmpint (result, ==, 1);
-    if (gst_runtime_rtp_session_output_ended (s, 0)) break;
+    if (gst_app_sink_is_eos (GST_APP_SINK (s->sink[0]))) break;
     changed (&w, before);
   }
   g_assert_cmpuint (count, ==, 4);

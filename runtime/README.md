@@ -230,13 +230,7 @@ message path. The cancellation handle stops future cycles while an already
 dispatched request retains its deadline; this also covers an abandoned
 configuration handoff. Local timer passage never asserts remote session expiry.
 
-## Ending an RTP session's input (Boundless #453)
-
-Call `end_input(port)` to drain an input explicitly. Buffered packets continue
-through the session before end-of-stream. A packet in the jitterbuffer can
-still wait for its first deadline. Read until `output_ended(port)` reports
-that the output has reached end-of-stream and its samples have been read.
-The drain test in `runtime/tests/rtp_session.c` exercises this sequence.
+## RTP receive failure
 
 On RTP or RTCP receive failure, Boundless reports the failure after events
 already accepted for delivery. It skips the native drain, so packets still
