@@ -210,10 +210,10 @@ Explicit periodic RTSP maintenance is owned by the Rust native adapter on the
 same serialized client. Configure one OPTIONS or GET_PARAMETER cycle per session,
 with a positive interval, preparation/write/response deadline and URI. The adapter
 does not derive an interval from the remote Session timeout. The host polls
-`maintain(prepare)` and `receive_step`. For callback authentication, the short
+`maintain(prepare)` and `receive_step`. With authentication enabled, the short
 nonblocking supplier receives a `KeepaliveDue`: `None` keeps preparation pending,
 `Some(Ok(credential))` supplies this exchange, and `Some(Err(error))` rejects it.
-Fixed and unauthenticated clients never call the supplier (`maintain(|_| None)`).
+Unauthenticated clients never call the supplier (`maintain(|_| None)`).
 The selected descriptor compares the existing cancellation allocation and
 scheduled instant; replacement and successive cycles cannot consume one another's
 material. Its original absolute deadline starts at first eligible due selection,
@@ -334,10 +334,10 @@ media artifact.
 
 ## RTSP authentication (2026-10-06)
 
-A connection configured with a credential authenticates every request the
-adapter sends for it, keepalives included; the native client itself still never
-retries. The configured callback supplies ordinary Request exchanges; maintenance
-uses `maintain`'s nonblocking supplier after native admission is available. Both
+With authentication enabled, the adapter authenticates every request, including
+keepalives. The native client itself never retries. The callback supplies
+ordinary exchanges. Maintenance uses the nonblocking supplier passed to
+`maintain` after native admission is available. Both paths
 enter the same mechanism/length checks and Authorization/Digest construction, and
 an admitted exchange retains its own credential through its 401 answer. Basic is sent with every request, and on RTSP 2.0 only over TLS
 (RFC 7826 section 19.1). Digest uses http-auth's `DigestSession`, which

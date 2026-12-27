@@ -257,7 +257,7 @@ impl Rtsp {
     /// answer, then declared keepalives. Responses still leave through
     /// receive_step with their original headers, body and authentication
     /// evidence.
-    /// `prepare` is called only for callback authentication, after native
+    /// `prepare` is called only with authentication enabled, after native
     /// admission is available. It must not block: None keeps this exchange
     /// pending, while a ready result supplies or rejects only this exchange.
     /// Cancellation before final admission sends nothing. Preparation consumes
@@ -509,11 +509,7 @@ impl State {
             Ok(false) => return Ok(None),
             Err(error) => return Ok(Some(self.reject_selected(error))),
         }
-        let supplied = if native
-            .authentication
-            .as_ref()
-            .is_some_and(|auth| auth.acquires())
-        {
+        let supplied = if native.authentication.is_some() {
             let Some(result) = prepare(&due) else {
                 return Ok(None);
             };

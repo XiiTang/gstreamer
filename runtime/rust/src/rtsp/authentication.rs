@@ -81,16 +81,9 @@ struct InFlight {
 /// answer and its server proof keep the exchange's original generation.
 pub type CredentialCallback = Box<dyn FnMut() -> Result<Credential, Error> + Send>;
 
-enum Source {
-    Fixed(Credential),
-    Callback {
-        acquire: CredentialCallback,
-        basic: bool,
-    },
-}
-
 pub(super) struct Authentication {
-    source: Source,
+    acquire: CredentialCallback,
+    basic: bool,
     session: DigestSession,
     /// The Digest request in flight.
     in_flight: Option<InFlight>,
@@ -117,39 +110,15 @@ impl Authentication {
         sequence
     }
 
-    pub(super) fn new(credential: Credential) -> Result<Self, Error> {
-        let fits = |value: &str| value.len() <= 65536;
-        if !match &credential {
-            Credential::Basic(value) => fits(value),
-            Credential::Digest { username, password } => fits(username) && fits(password),
-        } {
-            return Err(Error::AUTHENTICATION);
-        }
-        Ok(Self {
-            source: Source::Fixed(credential),
+    pub(super) fn callback(acquire: CredentialCallback, basic: bool) -> Self {
+        Self {
+            acquire,
+            basic,
             // An RTSP owner holds every request and reply body whole.
             session: DigestSession::new(true),
             in_flight: None,
             due: None,
             writing: None,
-        })
-    }
-    pub(super) fn callback(acquire: CredentialCallback, basic: bool) -> Self {
-        Self {
-            source: Source::Callback { acquire, basic },
-            session: DigestSession::new(true),
-            in_flight: None,
-            due: None,
-            writing: None,
-        }
-    }
-    pub(super) fn acquires(&self) -> bool {
-        matches!(self.source, Source::Callback { .. })
-    }
-    pub(super) fn is_basic(&self) -> bool {
-        match &self.source {
-            Source::Fixed(credential) => matches!(credential, Credential::Basic(_)),
-            Source::Callback { basic, .. } => *basic,
         }
     }
     /// A Digest request is in flight: its final response is held natively.
@@ -182,19 +151,13 @@ impl Authentication {
                 .map(|(name, value)| ((*name).to_owned(), Zeroizing::new((*value).to_owned())))
                 .collect::<Vec<_>>()
         };
-        let credential = match &mut self.source {
-            Source::Fixed(credential) => credential.clone(),
-            Source::Callback { acquire, basic } => {
-                let credential = match prepared {
-                    Some(credential) => credential,
-                    None => acquire()?,
-                };
-                if matches!(credential, Credential::Basic(_)) != *basic {
-                    return Err(Error::AUTHENTICATION);
-                }
-                credential
-            }
+        let credential = match prepared {
+            Some(credential) => credential,
+            None => (self.acquire)()?,
         };
+        if matches!(credential, Credential::Basic(_)) != self.basic {
+            return Err(Error::AUTHENTICATION);
+        }
         let fits = match &credential {
             Credential::Basic(value) => value.len() <= 65536,
             Credential::Digest { username, password } => {

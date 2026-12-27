@@ -223,15 +223,14 @@ fn keepalives_answer_with_the_connections_digest_session() {
             .set_read_timeout(Some(Duration::from_secs(1)))
             .unwrap();
         let mut native = Rtsp::from_stream(client.into(), URI, version, 4096).unwrap();
+        let digest = || Credential::Digest {
+            username: Zeroizing::new("user".into()),
+            password: Zeroizing::new("frozen-password".into()),
+        };
         native
-            .configure_authentication(
-                Credential::Digest {
-                    username: Zeroizing::new("user".into()),
-                    password: Zeroizing::new("frozen-password".into()),
-                },
-                false,
-            )
+            .configure_authentication_callback(Box::new(move || Ok(digest())), false, false)
             .unwrap();
+        let mut prepared = 0;
         native
             .request(
                 "SETUP",
@@ -310,7 +309,12 @@ fn keepalives_answer_with_the_connections_digest_session() {
             // 401 is written by the same steps.
             let deadline = Instant::now() + Duration::from_secs(1);
             loop {
-                let event = native.maintain(|_| None).unwrap();
+                let event = native
+                    .maintain(|_| {
+                        prepared += 1;
+                        Some(Ok(digest()))
+                    })
+                    .unwrap();
                 if matches!(event.map(|e| e.kind), Some(KeepaliveEventKind::Sent))
                     || (statuses.last() == Some(&401) && !native.maintenance_writing())
                 {
@@ -342,6 +346,7 @@ fn keepalives_answer_with_the_connections_digest_session() {
             }
         }
         assert_eq!(statuses, [200, 401, 200]);
+        assert_eq!(prepared, 2, "the 401 answer keeps the prepared credential");
         assert!(native.keepalive_status("s").unwrap().enabled);
     }
 }

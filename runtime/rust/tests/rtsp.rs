@@ -429,11 +429,14 @@ fn incremental_owned_request_and_declared_data_progress_while_read_is_partial() 
 
 fn digest(client: &mut Rtsp) {
     client
-        .configure_authentication(
-            boundless_media::rtsp::Credential::Digest {
-                username: "user".to_owned().into(),
-                password: "private-password".to_owned().into(),
-            },
+        .configure_authentication_callback(
+            Box::new(|| {
+                Ok(boundless_media::rtsp::Credential::Digest {
+                    username: "user".to_owned().into(),
+                    password: "private-password".to_owned().into(),
+                })
+            }),
+            false,
             true,
         )
         .unwrap();
@@ -689,17 +692,23 @@ fn a_reply_whose_digest_proof_fails_changes_no_track() {
 #[test]
 fn basic_is_sent_with_every_request_and_only_over_tls_on_rtsp2() {
     use boundless_media::rtsp::Credential;
-    let basic = || Credential::Basic("Basic dXNlcjpzZWNyZXQ=".to_owned().into());
+    let basic = || {
+        Ok(Credential::Basic(
+            "Basic dXNlcjpzZWNyZXQ=".to_owned().into(),
+        ))
+    };
     let (stream, _server) = UnixStream::pair().unwrap();
     let mut client = Rtsp::from_stream(stream.into(), URI, Version::V2, 4096).unwrap();
     assert_eq!(
-        client.configure_authentication(basic(), false),
+        client.configure_authentication_callback(Box::new(basic), true, false),
         Err(Error::AUTHENTICATION)
     );
     for (version, wire, tls) in [(Version::V2, "2.0", true), (Version::V1, "1.0", false)] {
         let (stream, mut server) = UnixStream::pair().unwrap();
         let mut client = Rtsp::from_stream(stream.into(), URI, version, 4096).unwrap();
-        client.configure_authentication(basic(), tls).unwrap();
+        client
+            .configure_authentication_callback(Box::new(basic), true, tls)
+            .unwrap();
         assert_eq!(
             client
                 .request_begin("OPTIONS", URI, &[("authorization", "Basic x")], &[])

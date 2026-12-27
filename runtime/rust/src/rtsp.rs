@@ -242,22 +242,6 @@ impl Rtsp {
             _exclusive: PhantomData,
         })
     }
-    /// Authenticates every request this owner sends from now on, its
-    /// keepalives included. Basic is refused on RTSP 2.0 without TLS.
-    pub fn configure_authentication(
-        &mut self,
-        credential: Credential,
-        tls: bool,
-    ) -> Result<(), Error> {
-        let authentication = authentication::Authentication::new(credential)?;
-        if self.authentication.is_some()
-            || (authentication.is_basic() && !tls && !matches!(self.version, Version::V1))
-        {
-            return Err(Error::AUTHENTICATION);
-        }
-        self.authentication = Some(authentication);
-        Ok(())
-    }
     /// Acquires a credential once per ordinary request authentication exchange.
     /// Maintenance supplies its prepared credential through `maintain` instead.
     /// A challenge answer keeps the generation of its original exchange.
@@ -466,14 +450,11 @@ impl Rtsp {
         if auth.busy() {
             return Ok(false);
         }
-        if auth.acquires() {
-            let admission =
-                unsafe { ffi::gst_runtime_rtsp_request_admission(self.inner.0.as_ptr()) };
-            if admission == 1 {
-                return Ok(false);
-            }
-            Error::check(admission)?;
+        let admission = unsafe { ffi::gst_runtime_rtsp_request_admission(self.inner.0.as_ptr()) };
+        if admission == 1 {
+            return Ok(false);
         }
+        Error::check(admission)?;
         Ok(true)
     }
     fn request_begin_with(

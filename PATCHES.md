@@ -720,8 +720,11 @@ credential for ordinary requests at `Authentication::request`. Maintenance's
 nonblocking supplier enters that same authentication checkpoint with prepared
 material. A Digest request owns that acquired credential
 through its challenge answer; nonce state stays with the authentication owner.
-No callback is invoked for the answer. Without a callback, fixed-credential
-behavior and the existing transport restrictions are unchanged.
+No callback is invoked for the answer. Boundless configures authentication in
+`src/protocols/rtsp/mod.rs` and supplies maintenance material in `worker.rs`.
+The Basic and Digest cases in `runtime/rust/tests/rtsp.rs` use that callback.
+`keepalives_answer_with_the_connections_digest_session` supplies two fresh
+keepalives and checks that answering the 401 needs no third preparation.
 
 On macOS arm64, the regression fixture using db8bcea522's existing fixed-source
 constructor fails (exit 101): the next request carries `Basic first` after the
@@ -734,8 +737,8 @@ fails before writer admission is moved ahead of callback acquisition (exit 101):
 two unadmitted attempts acquire two extra generations. It covers both Basic and
 Digest. The callback path now shares native `request_mode`'s writer-first
 admission check through `gst_runtime_rtsp_request_admission`; busy attempts do
-not acquire, and invalid connections retain their native error. Fixed-source
-validation order is unchanged. This adds the admission query to the private
+not acquire, and invalid connections retain their native error.
+This adds the admission query to the private
 native ABI. The Rust library, RTSP and keepalive suites and library/test Clippy
 pass on macOS arm64.
 
