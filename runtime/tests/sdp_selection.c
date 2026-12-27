@@ -94,8 +94,10 @@ send_after_selection (const char *fmtp, int expected)
     {
       guint8 packet[512];
       gsize length;
+      gint64 deadline = g_get_monotonic_time () + 60 * G_USEC_PER_SEC;
       do
         {
+          g_assert_cmpint (g_get_monotonic_time (), <, deadline);
           g_assert_cmpint (gst_runtime_rtp_session_read (session, 0, packet, sizeof (packet),
                            &length, 5 * GST_SECOND), ==, 0);
           g_assert_cmpuint (length, >=, 14);
