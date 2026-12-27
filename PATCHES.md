@@ -869,8 +869,8 @@ first deadline still waits for that deadline. Callers using explicit end of
 input must allow for that delay.
 
 `runtime/tests/rtp_session.c` writes three packets into an inbound port with
-reordering on (latency 500 ms), checks none is out yet and the output has not
-ended, ends the input, reads the three in order, and then sees the output end.
+reordering on (latency 500 ms), ends input before reading and checks that
+output ends only after the three packets are read in order.
 With `end_input` reduced to a no-op the test fails (exit 134: the output never
 ends within 5 s); with the patch it passes (exit 0) in
 `runtime/tests/full_native.py` on macOS arm64.
@@ -1202,6 +1202,15 @@ The 32-entry native notice queue reports overwritten notices with the next
 one. runtime/tests/rtp_faststart.c drives a held consumer with and without
 RTX and checks the lost event, pressure facts, discontinuity and stop.
 
+Pressure attribution uses the SSRCs of the last ordered packet and the
+queued packet beyond the hole. Either side can be unknown, and differing
+sources do not identify one sender. The held-output rtp_faststart fixture
+checks a later arrival from another source, a transition at the gap,
+surviving packet identities, RTX and overwritten pressure notices.
+Retire the private pressure path when the upstream queue can release just
+the blocking range under both item and byte limits and report its evidence
+without extending later repair deadlines.
+
 ## Require three RTSP status digits before classifying replies
 
 Upstream accepts numeric prefixes and codes below 100. The runtime RTSP
@@ -1216,15 +1225,6 @@ Upstream omits an empty list. Preserve presence for Boundless server request
 events and replies. Other headers and nonempty feature parsing are unchanged.
 runtime/tests/rtsp_transport.c checks both directions. Retire when upstream
 distinguishes this field from absence.
-
-Pressure attribution uses the SSRCs of the last ordered packet and the
-queued packet beyond the hole. Either side can be unknown, and differing
-sources do not identify one sender. The held-output rtp_faststart fixture
-checks a later arrival from another source, a transition at the gap,
-surviving packet identities, RTX and overwritten pressure notices.
-Retire the private pressure path when the upstream queue can release just
-the blocking range under both item and byte limits and report its evidence
-without extending later repair deadlines.
 
 ## Verify negotiated H.264 output before closing
 
