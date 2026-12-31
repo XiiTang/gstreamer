@@ -1,5 +1,16 @@
 # Boundless patches
 
+## Preserve G.711 frame times
+
+The private sender in runtime/gstruntimepayload.c sets perfect-rtptime
+to false only for rtppcmapay and rtppcmupay. The default in 1.28.9 and
+1.28.10 advances by submitted samples, even across omitted silence.
+Boundless src/protocols/media.rs supplies frame PTS for RTP and RTSP.
+The UDP test g711_packet_times_follow_frames_and_fragments checks both
+codecs across a gap, fragmentation and wrap. The interleaved RTSP and
+sender report tests check the same clock (Boundless #5704). Recheck the
+property and the audio payloader's per-packet PTS on upgrades.
+
 ## Skip empty units in H.264 byte-stream input
 
 Two start codes separated by nothing, or only by zero bytes, hold no NAL

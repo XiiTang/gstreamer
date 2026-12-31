@@ -19,6 +19,11 @@ gst_runtime_payload_transform_new (GstRuntimePayloadFormat format, gboolean send
   if (element && sending)
     g_object_set (element, "pt", pt, "ssrc", ssrc, "seqnum-offset", (gint)sequence,
                   "timestamp-offset", timestamp, "mtu", mtu, NULL);
+  /* Sample offsets count only submitted audio. Use each packet's PTS
+   * so a gap between G.711 frames also advances the RTP clock. */
+  if (element && sending
+      && (format == GST_RUNTIME_PAYLOAD_PCMA || format == GST_RUNTIME_PAYLOAD_PCMU))
+    g_object_set (element, "perfect-rtptime", FALSE, NULL);
   return element;
 }
 GstCaps *
