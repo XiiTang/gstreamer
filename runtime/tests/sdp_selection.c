@@ -120,6 +120,72 @@ recording (void)
 }
 
 static void
+camera_sections (void)
+{
+  GstRuntimeRtpSettings settings = { .ssrc = 1, .payload_type = 0, .clock_rate = 8000 };
+  const char *base = "rtsp://localhost/media/";
+  const char *single = "m=audio 0 RTP/AVP/TCP 0\t \r\n";
+  check (single, &settings, "AVP", "tcp", FALSE, base, TRUE);
+  check (single, &settings, "AVP", "tcp", FALSE, "rtsp://localhost/other", FALSE);
+  check (single, &settings, "AVP", "udp", FALSE, base, FALSE);
+  check ("m=audio 0 RTP/AVP 0\na=control:\n", &settings, "AVP", "tcp", FALSE, base, FALSE);
+  check ("m=audio 0 RTP/AVP 0\nm=audio 0 RTP/AVP 8\na=inactive\n", &settings,
+         "AVP", "tcp", FALSE, base, FALSE);
+  CHECK ("k=prompt\nm=audio 0 RTP/AVP 0\na=control:track\n", &settings, "AVP", FALSE);
+  CHECK ("m=audio 0 RTP/AVP 0\na=control:track\na=crypto:1 key\n", &settings, "AVP", FALSE);
+
+  const char *body = "o= 1 IN \nc=IN \nt=now-\nr=0 0\n\n"
+      "m=application/extra 0 RTP/AVP smart/1/90000\na=rtpmap:95 data/90000\na=control:track\n"
+      "m=audio 0 RTP/AVP 0\t \r\na=control:track\n";
+  GstRuntimeSdp *s = NULL;
+  g_assert_cmpint (gst_runtime_sdp_new ((const guint8 *)body, strlen (body), &s), ==, 0);
+  g_assert_cmpuint (gst_runtime_sdp_media_count (s), ==, 2);
+  GstRuntimeSdpField original;
+  g_assert_cmpint (gst_runtime_sdp_field (s, 7, &original), ==, 0);
+  g_assert_cmpint (original.scope, ==, 1);
+  g_assert_cmpstr (original.value, ==, "audio 0 RTP/AVP 0\t ");
+  GstRuntimeSdpMedia media;
+  g_assert_cmpint (gst_runtime_sdp_media (s, 1, &media), ==, 0);
+  g_assert_cmpuint (media.formats, ==, 1);
+  GstCaps *caps = NULL;
+  g_assert_cmpint (gst_runtime_sdp_select (s, 0, base, "rtsp://localhost/media/track",
+                   "AVP", "tcp", FALSE, &settings, &caps), ==, -2);
+  g_assert_null (caps);
+  g_assert_cmpint (gst_runtime_sdp_select (s, 1, base, "rtsp://localhost/media/track",
+                   "AVP", "tcp", FALSE, &settings, &caps), ==, 0);
+  gst_runtime_sdp_selection_free (caps);
+  gst_runtime_sdp_free (s);
+
+  const char *bad[] = {
+    "m=application/x 0 RTP/AVP 128", "m=application/x 0 RTP/AVP 1 1",
+    "m=audio 65536 RTP/AVP 0", "m=video 0 RTP/AVP  \t", "m=video 0 RTP/AVP 96\t97",
+    "m=video 0 RTP/AVP 96\na=rtpmap:96 H264/4294967296",
+    "m=audio 0 RTP/AVP 0\na=fmtp:999999999999 key=value",
+    "m=video 0 RTP/AVP 96\rhidden", "m=audio 0 RTP/AVP 0\n m=video 0 RTP/AVP 96"
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (bad); i++)
+    {
+      g_assert_cmpint (gst_runtime_sdp_new ((guint8 *)bad[i], strlen (bad[i]), &s), ==, -2);
+      g_assert_null (s);
+    }
+  GString *large = g_string_new ("m=application 0 RTP/AVP ");
+  for (guint i = 0; i < 8191; i++)
+    g_string_append_c (large, 'x');
+  g_assert_cmpint (gst_runtime_sdp_new ((guint8 *)large->str, large->len, &s), ==, 0);
+  gst_runtime_sdp_free (s);
+  g_string_append_c (large, 'x');
+  g_assert_cmpint (gst_runtime_sdp_new ((guint8 *)large->str, large->len, &s), ==, -2);
+  g_string_assign (large, "m=application 0 RTP/AVP");
+  for (guint i = 3; i < 4096; i++)
+    g_string_append (large, " x");
+  g_assert_cmpint (gst_runtime_sdp_new ((guint8 *)large->str, large->len, &s), ==, 0);
+  gst_runtime_sdp_free (s);
+  g_string_append (large, " y");
+  g_assert_cmpint (gst_runtime_sdp_new ((guint8 *)large->str, large->len, &s), ==, -2);
+  g_string_free (large, TRUE);
+}
+
+static void
 selection (void)
 {
   fields_of_a_format ();
@@ -260,6 +326,7 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
+  g_test_add_func ("/sdp/camera", camera_sections);
   g_test_add_func ("/sdp/selection", selection);
   g_test_add_func ("/sdp/recording", recording);
   return g_test_run ();

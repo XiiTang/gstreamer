@@ -66,11 +66,35 @@ typed_time (const char *v, gboolean sign)
       return FALSE;
   return n == strlen (v) || n + 1 == strlen (v);
 }
+/* The caps reader takes the leading payload number with sscanf/atoi and
+ * the rtpmap clock with atoi. Keep those conversions in signed range even
+ * on media that the caller might never select. */
+static gboolean
+fits_int (const char *text)
+{
+  gint64 value = g_ascii_strtoll (text, NULL, 10);
+  return value >= G_MININT && value <= G_MAXINT;
+}
+
 static gboolean
 validate_value (char type, const char *value)
 {
+  /* These fields are retained for the caller, but none supplies a media
+   * endpoint, a clock or an attribute to the caps reader. */
+  if (strchr ("octr", type))
+    {
+      while (*value)
+        {
+          gsize length = strcspn (value, " \t");
+          if (length >= 8192)
+            return FALSE;
+          value += length;
+          value += strspn (value, " \t");
+        }
+      return TRUE;
+    }
   if (!*value)
-    return type == 'o' || type == 's';
+    return type == 's';
   if (type == 'v')
     return !strcmp (value, "0");
   if (strchr ("siuep", type))
@@ -80,6 +104,19 @@ validate_value (char type, const char *value)
       const char *colon = strchr (value, ':');
       gchar *key = colon ? g_strndup (value, colon - value) : g_strdup (value);
       gboolean ok = token (key) && strlen (key) < 8192;
+      if (ok && colon && type == 'a'
+          && (!strcmp (key, "rtpmap") || !strcmp (key, "fmtp")
+              || !strcmp (key, "framesize") || !strcmp (key, "rtcp-fb")))
+        {
+          ok = fits_int (colon + 1);
+          if (!strcmp (key, "rtpmap"))
+            {
+              const char *name = strchr (colon + 1, ' ');
+              const char *rate = name ? strchr (name, '/') : NULL;
+              if (rate)
+                ok = ok && fits_int (rate + 1);
+            }
+        }
       g_free (key);
       if (type == 'b')
         ok = ok && colon && decimal (colon + 1, G_MAXUINT32);
@@ -100,10 +137,6 @@ validate_value (char type, const char *value)
       ok = FALSE;
   switch (type)
     {
-    case 'o':
-      /* Neither the origin address nor the number of session identifiers
-       * supplies track identity. Retain the original field and token bounds. */
-      break;
     case 'm':
       {
         ok = ok && count >= 4 && token (parts[0]) && token (parts[2]);
@@ -122,7 +155,10 @@ validate_value (char type, const char *value)
                   {
                     /* A camera may list a non-RTP format name on an unrelated
                      * application section. It can never yield RTP caps. */
-                    if (!strcmp (parts[0], "application") && !digits (parts[i]))
+                    if ((!strcmp (parts[0], "application")
+                         || (g_str_has_prefix (parts[0], "application/")
+                             && parts[0][strlen ("application/")]))
+                        && !digits (parts[i]))
                       continue;
                     ok = ok && decimal (parts[i], 127);
                     if (ok)
@@ -136,28 +172,6 @@ validate_value (char type, const char *value)
           }
         break;
       }
-    case 'c':
-      {
-        ok = ok && count == 3 && token (parts[0]) && token (parts[1]);
-        if (ok)
-          {
-            gchar **address = g_strsplit (parts[2], "/", -1);
-            guint n = g_strv_length (address);
-            ok = *address[0] && n <= (!strcmp (parts[1], "IP4") ? 3u : 2u);
-            for (guint i = 1; ok && i < n; i++)
-              ok = decimal (address[i], i == 1 && !strcmp (parts[1], "IP4") ? 255 : G_MAXUINT32);
-            g_strfreev (address);
-          }
-        break;
-      }
-    case 't':
-      ok = ok && count == 2 && digits (parts[0]) && digits (parts[1]);
-      break;
-    case 'r':
-      ok = ok && count >= 3;
-      for (guint i = 0; ok && i < count; i++)
-        ok = typed_time (parts[i], FALSE);
-      break;
     case 'z':
       ok = ok && count >= 2 && count % 2 == 0;
       for (guint i = 0; ok && i < count; i++)
@@ -223,8 +237,8 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
       gsize n = strlen (line);
       if (n && line[n - 1] == '\r')
         line[--n] = 0;
-      if (!n && !s->lines[i + 1])
-        break;
+      if (!n)
+        continue;
       if (n < 2 || n > 65536 || line[1] != '=' || memchr (line, '\r', n))
         return FALSE;
       for (gsize j = 0; j < n; j++)
@@ -270,13 +284,56 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
         name = TRUE;
       if (type == 't')
         time = TRUE;
-      if (!validate_value (type, line + 2))
+      if (type != 'm' && !validate_value (type, line + 2))
         return FALSE;
       Field f = { scope, type, line + 2 };
       g_array_append_val (s->fields, f);
     }
   return scope >= 0 || (version && origin && name && time);
 }
+/* Only media lines and attributes feed the GStreamer media and caps
+ * accessors below. Keep the original fields (including trailing padding)
+ * separately. This also keeps unused c= and b= values out of GStreamer's
+ * numeric conversions. The temporary view cannot outgrow the input plus
+ * a final newline. */
+static gboolean
+parse_media (GstRuntimeSdp *s, gsize length)
+{
+  GString *view = g_string_sized_new (length + 1);
+  guint count = 0;
+  gboolean ok = TRUE;
+  for (guint i = 0; i < s->fields->len; i++)
+    {
+      Field *field = &g_array_index (s->fields, Field, i);
+      if (field->type != 'm' && field->type != 'a')
+        continue;
+      g_string_append_c (view, field->type);
+      g_string_append_c (view, '=');
+      gsize start = view->len;
+      g_string_append (view, field->value);
+      if (field->type == 'm')
+        {
+          /* A trailing separator would create a spurious empty format. */
+          gsize end = view->len;
+          while (end > start && (view->str[end - 1] == ' ' || view->str[end - 1] == '\t'))
+            end--;
+          g_string_truncate (view, end);
+          if (!validate_value ('m', view->str + start))
+            {
+              ok = FALSE;
+              break;
+            }
+          count++;
+        }
+      g_string_append_c (view, '\n');
+    }
+  if (ok && view->len)
+    ok = gst_sdp_message_parse_buffer ((guint8 *)view->str, view->len, s->message) == GST_SDP_OK
+         && gst_sdp_message_medias_len (s->message) == count;
+  g_string_free (view, TRUE);
+  return ok;
+}
+
 static void
 caps_free (gpointer caps)
 {
@@ -293,7 +350,7 @@ gst_runtime_sdp_new (const guint8 *data, gsize length, GstRuntimeSdp **result)
   s->fields = g_array_new (FALSE, FALSE, sizeof (Field));
   s->formats = g_ptr_array_new_with_free_func (caps_free);
   if (!fields (s, data, length) || gst_sdp_message_new (&s->message) != GST_SDP_OK
-      || gst_sdp_message_parse_buffer (data, length, s->message) != GST_SDP_OK)
+      || !parse_media (s, length))
     {
       gst_runtime_sdp_free (s);
       return -2;
@@ -453,11 +510,17 @@ resolve_control (GstRuntimeSdp *s, int media, const char *base, char **result,
   for (guint i = 0; i < s->fields->len; i++)
     {
       Field *f = &g_array_index (s->fields, Field, i);
-      if (f->scope == media && f->type == 'a' && g_str_has_prefix (f->value, "control:"))
+      if (f->scope != media || f->type != 'a')
+        continue;
+      if (!strcmp (f->value, "control"))
+        return -2;
+      if (g_str_has_prefix (f->value, "control:"))
         {
           if (control)
             return -2;
           control = f->value + strlen ("control:");
+          if (!control[strspn (control, " \t")])
+            return -2;
         }
     }
   if (!control)
@@ -490,8 +553,12 @@ matches_track (GstRuntimeSdp *s, guint media, const char *base, const char *trac
 {
   gchar *resolved = NULL;
   const char *reference = NULL;
-  if (resolve_control (s, media, base, &resolved, &reference) || !resolved)
+  if (resolve_control (s, media, base, &resolved, &reference))
     return FALSE;
+  /* Only a single stream can use the presentation itself when neither
+   * scope gave a control reference (RFC 2326, appendix C). */
+  if (!resolved)
+    return gst_runtime_sdp_media_count (s) == 1 && gst_rtsp_runtime_same_control (base, track);
   gboolean matches = gst_rtsp_runtime_same_control (resolved, track);
   g_free (resolved);
   if (matches || !*reference || strchr ("/*?#", *reference) || g_uri_peek_scheme (reference))
@@ -575,15 +642,22 @@ feedback_allowed (const GstSDPMedia *media, guint payload, guint requested)
 }
 /* RTSP descriptions express direction from the client's perspective. */
 static gboolean
-direction_matches (GstRuntimeSdp *s, guint media, gboolean record)
+attributes_match (GstRuntimeSdp *s, guint media, gboolean record, gboolean plain)
 {
   int inherited = 3, local = 0;
   gboolean session_seen = FALSE;
   for (guint i = 0; i < s->fields->len; i++)
     {
       Field *f = &g_array_index (s->fields, Field, i);
-      if (f->type != 'a' || (f->scope != -1 && f->scope != (int)media))
+      if (f->scope != -1 && f->scope != (int)media)
         continue;
+      if (plain && f->type == 'k')
+        return FALSE;
+      if (f->type != 'a')
+        continue;
+      if (plain && (!strcmp (f->value, "crypto") || g_str_has_prefix (f->value, "crypto:")
+                    || !strcmp (f->value, "key-mgmt") || g_str_has_prefix (f->value, "key-mgmt:")))
+        return FALSE;
       int direction = !strcmp (f->value, "sendonly")   ? 1
                       : !strcmp (f->value, "recvonly") ? 2
                       : !strcmp (f->value, "sendrecv") ? 3
@@ -650,7 +724,8 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
   gboolean valid = (!strcmp (lower, "tcp") || !strcmp (lower, "udp"))
                    && (!g_strcmp0 (gst_sdp_media_get_proto (m), protocol)
                        || !g_strcmp0 (gst_sdp_media_get_proto (m), full))
-                   && direction_matches (s, media, record);
+                   && attributes_match (s, media, record, !strcmp (profile, "AVP")
+                                                          || !strcmp (profile, "AVPF"));
   g_free (full);
   g_free (suffix);
   g_free (protocol);

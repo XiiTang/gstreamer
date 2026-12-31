@@ -1197,8 +1197,20 @@ noncanonical origin text on media descriptions. Ignore a vendor format
 name only outside the selected RTP section. Preserve original fields,
 line and token bounds, singleton rules and the control, direction,
 payload, clock, feedback and certificate checks used by bindMedia.
-sdp_selection covers missing and reordered fields, extra origin numbers
-and an unrelated application section. No changes to network or cleanup.
+Boundless #4016 also needs incomplete connection fields, nonstandard
+times, empty lines, trailing media padding and application subtypes.
+Pass only media lines and attributes to the upstream caps reader. Keep
+the original fields and scopes for the Rust description, including
+charset conversion. Check the integers read as signed by the caps
+reader. The temporary view is released before building caps.
+
+For a sole stream without either control reference, explicit selection
+must match the base itself. A missing reference in a multi-stream body
+still fails. Plain selection refuses key requirements in either active
+scope. No changes to network or cleanup. runtime/tests/sdp_selection.c
+covers these cases, unrelated sections, parser bounds and format order.
+The callers are rtsp/camera.rs and rtsp/media.rs in Boundless. Recheck
+the parser's numeric reads and the caps inputs on GStreamer upgrades.
 
 ## Project encoded sender reports onto one frame timeline
 
