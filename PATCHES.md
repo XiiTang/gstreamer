@@ -1,5 +1,22 @@
 # Boundless patches
 
+## Retain unsigned primary sources on RTX receive
+
+The inverse SSRC map in rtprtxreceive reads decimal field names through
+atoi in 1.28.9 and 1.28.10. On Windows this attributed repaired packets
+from 0x90000008 to 0x7fffffff (Boundless #5812). Read the full unsigned
+32-bit range and skip malformed keys instead of installing a partial or
+overflowed association. The same callback reads the payload type map.
+The sender lookup and the receiver's packet handling stay unchanged.
+
+runtime/tests/rtp_feedback.c checks both maps, including zero, adjacent
+high sources and invalid keys. Boundless src/protocols/media/feedback.rs
+passes explicit source pairs for both drivers. The RTP and RTSP feedback
+tests verify the restored packet against the original source and PT.
+No upstream fix or matching report was found. Upstream requires human
+submission. Recheck at the next upgrade and drop this change when a
+release preserves the full unsigned source.
+
 ## Preserve G.711 frame times
 
 The private sender in runtime/gstruntimepayload.c sets perfect-rtptime

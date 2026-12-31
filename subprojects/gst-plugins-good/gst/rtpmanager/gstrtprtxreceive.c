@@ -1006,14 +1006,18 @@ structure_to_hash_table_inv (const GstIdStr * fieldname, const GValue * value,
     gpointer hash)
 {
   const gchar *field_str;
-  guint field_uint;
+  guint64 field_uint;
   guint value_uint;
 
   field_str = gst_id_str_as_str (fieldname);
-  field_uint = atoi (field_str);
+  /* SSRCs can use all 32 bits. Skip invalid keys without losing later
+   * associations in the same structure. */
+  if (!g_ascii_string_to_unsigned (field_str, 10, 0, G_MAXUINT32, &field_uint,
+          NULL))
+    return TRUE;
   value_uint = g_value_get_uint (value);
   g_hash_table_insert ((GHashTable *) hash, GUINT_TO_POINTER (value_uint),
-      GUINT_TO_POINTER (field_uint));
+      GUINT_TO_POINTER ((guint) field_uint));
 
   return TRUE;
 }

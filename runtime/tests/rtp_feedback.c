@@ -3,6 +3,7 @@
 #include "test_pressure.h"
 /* Exercise native loss detection, NACK/RTX repair and explicit PLI/FIR. */
 #include "gstruntimertpsession.h"
+#include "../../subprojects/gst-plugins-good/gst/rtpmanager/gstrtprtxreceive.h"
 #include <gst/rtp/gstrtcpbuffer.h>
 #include <gst/rtp/gstrtpbuffer.h>
 #include <string.h>
@@ -65,11 +66,44 @@ rtx_sent_statistic (const GstRuntimeStatistic *statistic, gpointer data)
     *(guint64 *)data = statistic->unsigned_integer;
   return 0;
 }
+/* Inspect the inverse property maps before a packet can teach the receiver
+ * an association by sequence number. Zero is a valid stored value. */
+static void
+check_inverse_maps (void)
+{
+  GstElement *element = gst_element_factory_make ("rtprtxreceive", NULL);
+  g_assert_nonnull (element);
+  GstRtpRtxReceive *receiver = GST_RTP_RTX_RECEIVE_CAST (element);
+  GstStructure *sources = gst_structure_new ("application/x-rtp-ssrc-map",
+      "0", G_TYPE_UINT, 70u, "2147483647", G_TYPE_UINT, 71u,
+      "2147483648", G_TYPE_UINT, 72u, "2147483649", G_TYPE_UINT, 73u,
+      "4294967296", G_TYPE_UINT, 80u, "8x", G_TYPE_UINT, 81u,
+      "-1", G_TYPE_UINT, 82u, "4294967295", G_TYPE_UINT, 74u, NULL);
+  GstStructure *types = gst_structure_new ("application/x-rtp-pt-map",
+      "96", G_TYPE_UINT, 97u, NULL);
+  g_object_set (element, "ssrc-map", sources, "payload-type-map", types, NULL);
+  const guint expected[] = { 0, G_MAXINT32, 0x80000000u, 0x80000001u, G_MAXUINT32 };
+  g_assert_cmpuint (g_hash_table_size (receiver->ssrc2_ssrc1_map), ==, G_N_ELEMENTS (expected));
+  for (guint i = 0; i < G_N_ELEMENTS (expected); i++)
+    {
+      gpointer primary;
+      g_assert_true (g_hash_table_lookup_extended (receiver->ssrc2_ssrc1_map,
+                                                    GUINT_TO_POINTER (70 + i), NULL, &primary));
+      g_assert_cmpuint (GPOINTER_TO_UINT (primary), ==, expected[i]);
+    }
+  g_assert_cmpuint (GPOINTER_TO_UINT (g_hash_table_lookup (receiver->rtx_pt_map,
+                                                           GUINT_TO_POINTER (97))), ==, 96);
+  gst_structure_free (types);
+  gst_structure_free (sources);
+  gst_object_unref (element);
+}
+
 int
 main (int argc, char **argv)
 {
   extern void gst_runtime_initialize (void);
   gst_runtime_initialize ();
+  check_inverse_maps ();
   GstRuntimeRtxSettings at = { 97, 70, 8, 80, 32, 1000 }, bt = { 97, 80, 7, 70, 32, 1000 };
   GstRuntimeRtpSettings ac = { .ssrc = 7,
                                .payload_type = 96,
