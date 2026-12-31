@@ -192,7 +192,7 @@ selection (void)
   GstRuntimeRtpSettings s = { .ssrc = 1, .payload_type = 0, .clock_rate = 8000 };
   const char *prefixes[] = {
     "v=0\r\no=- 14665860 31787219 1 IN IP4 192.168.4.226\r\na=recvonly\r\nt=0 0\r\ns=camera\r\n",
-    "v=0\r\no=\r\ns=camera\r\n", "o=- 1 1 IN IP4\r\n", ""
+    "v=0\r\no=\r\ns=camera\r\n", "o=- 1 1 IN IP4\r\n", "r=0 0\r\n", ""
   };
   for (guint i = 0; i < G_N_ELEMENTS (prefixes); i++)
     {

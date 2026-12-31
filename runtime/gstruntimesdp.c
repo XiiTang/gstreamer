@@ -231,6 +231,7 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
   int scope = -1;
   guint seen = 0;
   gboolean version = FALSE, origin = FALSE, name = FALSE, time = FALSE;
+  gboolean orphan_repeat = FALSE;
   for (guint i = 0; s->lines[i]; i++)
     {
       gchar *line = s->lines[i];
@@ -270,7 +271,7 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
        * Keep singleton checks even when intervening fields are reordered. */
       const char *allowed = scope < 0 ? "vosiuepcbtrzka" : "micbka";
       const char *position = strchr (allowed, type);
-      if (!position || (type == 'r' && !time))
+      if (!position)
         return FALSE;
       guint bit = 1u << (position - allowed);
       if ((seen & bit) && !strchr (scope < 0 ? "epbtra" : "cbam", type))
@@ -284,12 +285,16 @@ parse_lines (GstRuntimeSdp *s, const gchar *charset)
         name = TRUE;
       if (type == 't')
         time = TRUE;
+      if (type == 'r' && !time)
+        orphan_repeat = TRUE;
       if (type != 'm' && !validate_value (type, line + 2))
         return FALSE;
       Field f = { scope, type, line + 2 };
       g_array_append_val (s->fields, f);
     }
-  return scope >= 0 || (version && origin && name && time);
+  /* Track selection has no use for repeat times. A session-only document
+   * still has to supply its session metadata in the original scopes. */
+  return scope >= 0 || (version && origin && name && time && !orphan_repeat);
 }
 /* Only media lines and attributes feed the GStreamer media and caps
  * accessors below. Keep the original fields (including trailing padding)
