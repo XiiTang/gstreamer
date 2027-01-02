@@ -502,17 +502,10 @@ parse_addresses (const gchar *text, GstRTSPTransportAddress addresses[2], guint 
   return *count != 0;
 }
 
-/**
- * gst_rtsp_transport_parse:
- * @str: a transport string
- * @transport: (out caller-allocates): a #GstRTSPTransport
- *
- * Parse the RTSP transport string @str into @transport.
- *
- * Returns: a #GstRTSPResult.
- */
-GstRTSPResult
-gst_rtsp_transport_parse (const gchar * str, GstRTSPTransport * transport)
+/* @reply_1_0 is set only for a received RTSP 1.0 SETUP reply. */
+static GstRTSPResult
+parse_transport (const gchar * str, GstRTSPTransport * transport,
+    gboolean reply_1_0)
 {
   gchar **split, *down, **transp = NULL;
   guint transport_params = 0;
@@ -653,6 +646,13 @@ gst_rtsp_transport_parse (const gchar * str, GstRTSPTransport * transport)
     } else if (!strcmp (key, "ssrc")) {
       guint64 ssrc;
       CHECK_PARAMETER (RTSP_TRANSPORT_SSRC, TRUE);
+      /* Cameras write 0x6f7c or a decimal number. One plain value that
+       * is no SSRC counts as not given. */
+      if (reply_1_0 && !strpbrk (arg, "/\",") &&
+          !g_ascii_string_to_unsigned (arg, 16, 0, G_MAXUINT, &ssrc, NULL)) {
+        i++;
+        continue;
+      }
       /* g_strsplit() returns no element at all for an empty string */
       if (*arg == '\0')
         goto invalid_transport;
@@ -697,6 +697,21 @@ invalid_transport:
   }
 }
 
+/**
+ * gst_rtsp_transport_parse:
+ * @str: a transport string
+ * @transport: (out caller-allocates): a #GstRTSPTransport
+ *
+ * Parse the RTSP transport string @str into @transport.
+ *
+ * Returns: a #GstRTSPResult.
+ */
+GstRTSPResult
+gst_rtsp_transport_parse (const gchar * str, GstRTSPTransport * transport)
+{
+  return parse_transport (str, transport, FALSE);
+}
+
 gboolean
 gst_rtsp_transport_has_mode (const GstRTSPTransport *transport)
 {
@@ -738,7 +753,8 @@ parse_version (const gchar *text, GstRTSPVersion version,
     }
     *out = 0;
   }
-  GstRTSPResult result = gst_rtsp_transport_parse (normalized ? normalized : text, transport);
+  GstRTSPResult result = parse_transport (normalized ? normalized : text, transport,
+      reply && version == GST_RTSP_VERSION_1_0);
   g_free (normalized);
   if (result != GST_RTSP_OK) return result;
   if ((!reply && transport->runtime_unknown_parameter) || transport->trans != GST_RTSP_TRANS_RTP)

@@ -598,6 +598,16 @@ versioned_transport (void)
   g_assert_cmpint (gst_rtsp_transport_parse_version ("RTP/AVP;unicast;client_port=5000-5001;ssrc=",
                                                      GST_RTSP_VERSION_1_0, t),
                    <, 0);
+  /* Only a 1.0 reply takes an unreadable source as not given. See
+   * unreadable_ssrc_reply. */
+  const gchar *unreadable[] = { "", "0x6f7c", "1449463210", "xyz" };
+  for (guint i = 0; i < G_N_ELEMENTS (unreadable); i++)
+    {
+      gchar *text = g_strconcat ("RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=", unreadable[i], NULL);
+      g_assert_cmpint (gst_rtsp_transport_parse (text, t), ==, GST_RTSP_EINVAL);
+      g_assert_cmpint (gst_rtsp_transport_parse_version (text, GST_RTSP_VERSION_1_0, t), <, 0);
+      g_free (text);
+    }
   gst_rtsp_transport_free (t);
   gst_rtsp_transport_free (copy);
   g_print ("PASS version-specific native Transport tuples, IPv6, SSRC list and strict rejection\n");
@@ -711,6 +721,49 @@ invalid_setup_reply (GstRTSPVersion version, const gchar *value, const gchar *su
   close (pair[1]);
 }
 
+/* Cameras state a source in ways that are no SSRC. The reply still sets up
+ * the track, and the connection carries the next SETUP. */
+static void
+unreadable_ssrc_reply (void)
+{
+  int pair[2];
+  g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
+  GSocket *socket = g_socket_new_from_fd (pair[0], NULL);
+  const char *uri = "rtsp://never-resolve.invalid/live";
+  GstRTSPUrl *url = NULL;
+  gst_rtsp_url_parse (uri, &url);
+  GstRTSPRuntimeClient *client = NULL;
+  g_assert_cmpint (gst_rtsp_runtime_client_new (url, socket, GST_RTSP_VERSION_1_0, 1024, 1,
+                                                &client), ==, GST_RTSP_OK);
+  g_object_unref (socket);
+  gst_rtsp_url_free (url);
+  const char *values[] = { "0x6f7c", "937239728", "1449463210", "", "  xyz", "  4 317f",
+                           "    00000016" };
+  for (guint i = 0; i < G_N_ELEMENTS (values); i++)
+    {
+      gchar *fields = g_strdup_printf ("Session: s\r\nTransport: RTP/AVP/TCP;unicast;ssrc=%s;"
+                                       "interleaved=0-1\r\n", values[i]);
+      operation (client, pair[1], GST_RTSP_VERSION_1_0, GST_RTSP_SETUP, uri, i ? "s" : NULL,
+                 i + 1, 200, fields);
+      g_free (fields);
+      const GstRTSPTransport *t = gst_rtsp_runtime_client_track_transport (client, "s", uri);
+      g_assert_nonnull (t);
+      g_assert_cmpint (t->interleaved.max, ==, 1);
+      if (i + 1 < G_N_ELEMENTS (values))
+        {
+          g_assert_null (t->ssrcs);
+          g_assert_cmpuint (t->ssrc, ==, 0);
+        }
+      else
+        {
+          g_assert_cmpuint (t->ssrcs->len, ==, 1);
+          g_assert_cmpuint (g_array_index (t->ssrcs, guint32, 0), ==, 0x16);
+        }
+    }
+  gst_rtsp_runtime_client_free (client);
+  close (pair[1]);
+}
+
 static void
 empty_supported (void)
 {
@@ -777,6 +830,7 @@ main (int argc, char **argv)
   write_boundary_includes_data ();
   explicit_state (GST_RTSP_VERSION_1_0);
   explicit_state (GST_RTSP_VERSION_2_0);
+  unreadable_ssrc_reply ();
   const gchar *invalid[] = {
     "timeout=-1", "timeout=18446744073709551616", "timeout=1;timeout=2", "timeout=1x", "other=x",
     "timeout="
@@ -787,7 +841,14 @@ main (int argc, char **argv)
       invalid_setup_reply (GST_RTSP_VERSION_2_0, invalid[i], "");
     }
   invalid_setup_reply (GST_RTSP_VERSION_2_0, "timeout=60", ";ssrc=   4317f");
-  const gchar *bad_transport[] = { ";ssrc=  4 317f", ";ssrc=  xyz", ";ssrc", ";ssrc=00000016;SSRC", ";x-vendor=1;mode",
+  invalid_setup_reply (GST_RTSP_VERSION_2_0, "timeout=60", ";ssrc=  4 317f");
+  invalid_setup_reply (GST_RTSP_VERSION_2_0, "timeout=60", ";ssrc=  xyz");
+  invalid_setup_reply (GST_RTSP_VERSION_2_0, "timeout=60", ";ssrc=0x6f7c");
+  invalid_setup_reply (GST_RTSP_VERSION_2_0, "timeout=60", ";ssrc=");
+  invalid_setup_reply (GST_RTSP_VERSION_1_0, "timeout=60", ";ssrc=00000016/00000017");
+  const gchar *bad_transport[] = { ";ssrc", ";ssrc=00000016;SSRC", ";ssrc=xyz;ssrc=00000016",
+                                   ";ssrc=00000016/xyz", ";ssrc=xyz/00000016", ";ssrc=\"1;x-vendor=2\"",
+                                   ";x-vendor=1;mode",
                                    ";rtcp-mux=1", ";client_port", ";append=1", ";unicast=1" };
   for (guint i = 0; i < G_N_ELEMENTS (bad_transport); i++)
     {

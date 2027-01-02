@@ -47,13 +47,14 @@ UDP (Boundless #3425).
 in `gst_rtsp_transport_parse` and the private `session_header` read the first
 element without checking for one. An empty `ssrc` parameter now makes the
 transport invalid, as RFC 2326 section 12.39 and RFC 7826 section 18.54
-require a value, and an empty Session is not a session identifier. Stock
+require a value, except in an RTSP 1.0 reply (see "Unreadable SSRC in RTSP 1.0
+SETUP replies"). An empty Session is not a session identifier. Stock
 1.28.9 parses one number for `ssrc` and has no private client. Boundless
 src/protocols/rtsp/worker.rs relies on both refusals. `runtime/tests/rtsp_transport.c`
 checks the transport in both versions. The Rust
 `an_empty_ssrc_in_a_transport_offer_is_refused` and
 `an_empty_session_in_a_request_is_refused` check requests, and
-`an_empty_ssrc_in_a_returned_transport_is_refused` checks responses
+`an_unreadable_ssrc_in_an_rtsp_2_reply_is_refused` checks responses
 (Boundless #3441).
 
 ## Observe partial RTSP input consumption before cancelling
@@ -1132,8 +1133,9 @@ through the next SETUP. versioned_transport covers invalid offers.
 
 Match by parameter name before checking for a value. Stock parsing can
 ignore a bare ssrc as unknown. The private reply path must not discard a
-known source or mode constraint as an extension. invalid_setup_reply
-checks both versions refuse malformed flags and valued parameters,
+known source or mode constraint as an extension. The exception, an unreadable
+single `ssrc` value, is recorded below.
+invalid_setup_reply checks both versions refuse malformed flags and valued parameters,
 including duplicates and names after an extension, before installation.
 
 ## JPEG admission for Boundless frame sends
@@ -1174,11 +1176,37 @@ Boundless Session::prepare_inbound unchanged. Stock libSRTP has no runtime owner
 
 The private version adapter removes leading SP and HTAB on a reply's
 SSRC before calling the stock parser. A camera can right-align its
-hexadecimal number. Boundless uses the parsed source for track identity.
+hexadecimal number. Boundless reports the parsed source and restricts
+protected, RTX and reordered tracks to it.
 Upstream 1.28.10 still rejects the padding. Keep its numeric check and
 the existing offer, list and version 2 width rules. rtsp_transport tests
 both versions and malformed values. No change to session expiry, socket
 lifetime or retry. Reassess when the upstream parser accepts this spelling.
+
+## Unreadable SSRC in RTSP 1.0 SETUP replies
+
+Cameras and media servers answer SETUP with `ssrc=0x6f7c` (Rubetek) or a
+decimal number past 32 bits (ibaRTSPServer, Hikam). Upstream 1.28.1 and later
+(722dcf16), 1.28.10 and bb8e652861 included, fail the whole Transport there;
+1.28.0 and earlier read a prefix with strtoul. Here that failure reached
+take_final and ended the control connection with every track on it. Carrying
+media needs no SSRC, so one plain value that is no SSRC now counts as not
+given, and the connection goes on. No number is made up from it.
+
+parse_transport takes a flag that parse_version sets only for a 1.0 reply. The
+public gst_rtsp_transport_parse, offers and 2.0 stay strict. So do duplicates,
+a bare name, lists and quoted values, where a separator could be hidden.
+Nothing else about closing, deadlines, retries or cancellation changes. SRTP
+still authenticates and a declared RTX map still applies without a named source.
+Boundless rtsp/worker.rs reads the transport, and rtsp/media.rs binds without
+a source list. unreadable_ssrc_reply, versioned_transport and
+invalid_setup_reply in `runtime/tests/rtsp_transport.c` cover the accepted
+values, the next SETUP and the refusals (Boundless #4008).
+
+GStreamer's AGENTS.md bans reports and patches written by an agent, so none was
+sent. On an upgrade recheck the split into parameters, the duplicate check and
+both version checks. Retire this when upstream accepts such a reply without
+inventing a number and without loosening requests.
 
 ## Match an appended relative media control
 
