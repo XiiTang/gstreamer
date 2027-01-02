@@ -796,6 +796,11 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
           gst_caps_unref (result);
           return -2;
         }
+      /* The depayloader knows one spelling of this mode. */
+      const gchar *mode = gst_structure_get_string (normalized, "mode");
+      if (codec.format == GST_RUNTIME_PAYLOAD_AAC && mode
+          && (!g_ascii_strcasecmp (mode, "AAC-hbr") || !g_ascii_strcasecmp (mode, "AAC_hbr")))
+        gst_structure_set (normalized, "mode", G_TYPE_STRING, "AAC-hbr", NULL);
       /* RFC 6184 section 6.2 defaults to single NAL units. The depayloader
        * accepts them, but our payloader can also emit fragments. */
       valid = gst_caps_can_intersect (declared, result);
@@ -813,7 +818,7 @@ gst_runtime_sdp_select (GstRuntimeSdp *s, guint media, const gchar *base, const 
                 && number_field (actual, "encoding-params", codec.channels, codec.channels == 1)
                 && gst_structure_get_string (actual, "config")
                 && gst_structure_get_string (actual, "mode")
-                && number_field (actual, "streamtype", 5, FALSE)
+                && number_field (actual, "streamtype", 5, TRUE)
                 && number_field (actual, "sizelength", 13, FALSE)
                 && number_field (actual, "indexlength", 3, FALSE)
                 && number_field (actual, "indexdeltalength", 3, FALSE);

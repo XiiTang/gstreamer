@@ -1240,6 +1240,20 @@ covers these cases, unrelated sections, parser bounds and format order.
 The callers are rtsp/camera.rs and rtsp/media.rs in Boundless. Recheck
 the parser's numeric reads and the caps inputs on GStreamer upgrades.
 
+## AAC descriptions that servers write
+
+The selector, which upstream lacks, required `streamtype=5` from every AAC
+section. RFC 3640 section 4.1 asks for it, but Wowza and FFmpeg omit it, and the
+encoding name, config, mode and AU layout already decide how to read a frame.
+An absent value now passes and another one still fails. LIVE555 senders write
+`mode=AAC_hbr`, and upstream's rtpmp4gdepay template knows only `AAC-hbr` and
+`aac-hbr`, so the selected caps of an AAC payload carry `AAC-hbr`. The SDP text and the
+fields Boundless reads are unchanged, as are config, sizelength, indexlength
+and indexdeltalength. Receiving and recording share the selector.
+`runtime/tests/sdp_selection.c` covers both and the refusals. Boundless
+rtsp/media.rs bindMedia relies on it (Boundless #4017). Recheck the template
+when GStreamer moves.
+
 ## Project encoded sender reports onto one frame timeline
 
 The runtime supplied Program PTS where the session assumed pipeline time.

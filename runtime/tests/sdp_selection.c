@@ -302,6 +302,17 @@ selection (void)
   CHECK (AAC "a=fmtp:96 streamtype=5; mode=AAC-hbr; config=1210; sizeLength=12; indexLength=3; "
              "indexDeltaLength=3\r\n",
          &s, "AVP", FALSE);
+  /* Wowza and FFmpeg omit streamtype. LIVE555 senders spell the mode so. */
+#define LAYOUT "sizeLength=13; indexLength=3; indexDeltaLength=3; config=1210\r\n"
+  CHECK (AAC "a=fmtp:96 mode=AAC-hbr; " LAYOUT, &s, "AVP", TRUE);
+  check (AAC "a=fmtp:96 mode=AAC-hbr; " LAYOUT, &s, "AVP", "tcp", TRUE,
+         "rtsp://localhost/media/track", TRUE);
+  CHECK (AAC "a=fmtp:96 streamtype=5; mode=AAC_hbr; " LAYOUT, &s, "AVP", TRUE);
+  CHECK (AAC "a=fmtp:96 streamtype=5; mode=aac-HBR; " LAYOUT, &s, "AVP", TRUE);
+  CHECK (AAC "a=fmtp:96 streamtype=4; mode=AAC-hbr; " LAYOUT, &s, "AVP", FALSE);
+  CHECK (AAC "a=fmtp:96 streamtype=5; mode=AAC-lbr; " LAYOUT, &s, "AVP", FALSE);
+  CHECK (AAC "a=fmtp:96 mode=AAC-hbr; sizeLength=13; indexLength=3; config=1210\r\n", &s, "AVP",
+         FALSE);
   s.payload = NULL;
   s.clock_rate = 90000;
   s.feedback = 7;
