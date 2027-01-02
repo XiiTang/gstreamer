@@ -1185,8 +1185,10 @@ lifetime or retry. Reassess when the upstream parser accepts this spelling.
 
 ## Unreadable SSRC in RTSP 1.0 SETUP replies
 
-Cameras and media servers answer SETUP with `ssrc=0x6f7c` (Rubetek) or a
-decimal number past 32 bits (ibaRTSPServer, Hikam). Upstream 1.28.1 and later
+Cameras and media servers answer SETUP with `ssrc=0x6f7c` (Rubetek) or
+decimal digits that overflow a 32-bit value when read as hexadecimal, such as
+937239728 (ibaRTSPServer) and 1795485302 (Hikam). Shorter decimal digits read
+as another number. Upstream 1.28.1 and later
 (722dcf16), 1.28.10 and bb8e652861 included, fail the whole Transport there;
 1.28.0 and earlier read a prefix with strtoul. Here that failure reached
 take_final and ended the control connection with every track on it. Carrying
